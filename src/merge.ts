@@ -15,6 +15,36 @@ function prepared(mesh: THREE.Mesh, toLocal: THREE.Matrix4): THREE.BufferGeometr
   return g;
 }
 
+/** A key that is equal for materials that render the same (colours compared unclamped: some are HDR). */
+function signature(m: THREE.Material): string {
+  const a = m as THREE.MeshPhysicalMaterial & THREE.MeshBasicMaterial;
+  const col = (c?: THREE.Color) => (c ? `${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)}` : '-');
+  return [
+    m.type,
+    col(a.color),
+    col(a.emissive),
+    a.emissiveIntensity,
+    a.roughness,
+    a.metalness,
+    a.clearcoat,
+    a.clearcoatRoughness,
+    a.transmission,
+    a.map?.uuid,
+    a.emissiveMap?.uuid,
+    a.roughnessMap?.uuid,
+    a.normalMap?.uuid,
+    a.alphaMap?.uuid,
+    m.transparent,
+    m.opacity,
+    m.side,
+    m.toneMapped,
+    m.depthWrite,
+    m.blending,
+    a.flatShading,
+    a.envMapIntensity,
+  ].join('|');
+}
+
 /** Vertices [start, start+count) of a non-indexed geometry as a new geometry. */
 function slice(g: THREE.BufferGeometry, start: number, count: number): THREE.BufferGeometry {
   const out = new THREE.BufferGeometry();
@@ -29,12 +59,19 @@ function slice(g: THREE.BufferGeometry, start: number, count: number): THREE.Buf
  * Merge every static mesh under `source` into `into` (one mesh per material) and detach the originals.
  * `skip` keeps a mesh (and its subtree) out, e.g. things that animate or are picked with the mouse.
  */
-export function bake(source: THREE.Object3D, into: THREE.Object3D, opts: { castShadow?: boolean; skip?: (o: THREE.Object3D) => boolean } = {}) {
+export function bake(source: THREE.Object3D, into: THREE.Object3D, opts: { castShadow?: boolean; skip?: (o: THREE.Object3D) => boolean; dedupe?: boolean } = {}) {
   source.updateMatrixWorld(true);
   into.updateMatrixWorld(true);
   const toLocal = new THREE.Matrix4().copy(into.matrixWorld).invert();
   const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean }>();
   const done: THREE.Mesh[] = [];
+  // With `dedupe`, materials that render the same share one bucket (the first one seen is kept).
+  const same = new Map<string, THREE.Material>();
+  const canonical = (m: THREE.Material) => {
+    if (!opts.dedupe) return m;
+    const k = signature(m);
+    return same.get(k) ?? same.set(k, m).get(k)!;
+  };
   const visit = (o: THREE.Object3D) => {
     if (opts.skip?.(o)) return;
     if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh) && !(o instanceof THREE.SkinnedMesh)) {
@@ -47,7 +84,8 @@ export function bake(source: THREE.Object3D, into: THREE.Object3D, opts: { castS
           if (m) parts.push([m, slice(g, gr.start, Math.min(gr.count, g.attributes.position.count - gr.start))]);
         }
       } else parts.push([mats[0], g]);
-      for (const [m, pg] of parts) {
+      for (const [m0, pg] of parts) {
+        const m = canonical(m0);
         const b = buckets.get(m) ?? buckets.set(m, { geos: [], cast: false }).get(m)!;
         b.geos.push(pg);
         b.cast ||= o.castShadow;

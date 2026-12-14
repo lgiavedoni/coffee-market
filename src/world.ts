@@ -244,6 +244,15 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
     /** Row-local (x, z) → world (x, z): the row group is rotated by yaw around the origin. */
     const toWorld = (lx: number, lz: number) => new THREE.Vector3(lx * cos + (lz + frontZ) * sin, 0, -lx * sin + (lz + frontZ) * cos);
     let x = x0;
+    // Neighbouring houses share one collider (no seams between them to squeeze through); a walk-in
+    // store's own walls break the run.
+    let run: [number, number] | undefined;
+    const flush = () => {
+      if (!run) return;
+      const c = toWorld((run[0] + run[1]) / 2, -5);
+      colliders.box(c.x, c.z, run[1] - run[0], 10, yaw, 20);
+      run = undefined;
+    };
     while (x < x1 - 0.5) {
       let w = 6.5 + r() * 4;
       // An open store needs room for its showroom.
@@ -289,13 +298,14 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
       body.castShadow = true;
       g.add(body);
       if (openId) {
+        flush();
         const info = STORES[openId];
         const built = buildStore(info, w, depth);
         built.group.position.set(cx, 0, 0);
         g.add(built.group);
         for (const b of built.colliders) {
           const c = toWorld(cx + b.x, b.z);
-          colliders.box(c.x, c.z, b.w, b.d, yaw, b.h, b.camera);
+          colliders.box(c.x, c.z, b.w, b.d, yaw, b.h, b.camera, b.solid ?? true);
         }
         for (const c0 of built.circles) {
           const c = toWorld(cx + c0.x, c0.z);
@@ -323,8 +333,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
         });
         colliders.ceiling(toWorld(cx, -depth / 2), w, depth, yaw, GROUND_FLOOR - 0.3);
       } else {
-        const c = toWorld(cx, -depth / 2);
-        colliders.box(c.x, c.z, w, depth, yaw, 20);
+        run = run ? [run[0], cx + w / 2] : [cx - w / 2, cx + w / 2];
         if (spec.shop?.brand) {
           const shutter = closedShutter(Math.min(2.8, w * 0.32));
           shutter.position.set(cx, 0, 0);
@@ -366,6 +375,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
         g.add(aw);
       }
     }
+    flush();
     g.rotation.y = yaw;
     // Move the row's front line to frontZ (in the rotated frame).
     g.position.copy(new THREE.Vector3(0, 0, frontZ).applyAxisAngle(THREE.Object3D.DEFAULT_UP, yaw));
@@ -380,6 +390,8 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
   row(3.2, 32, -19.5, Math.PI, southEast, 21);
   row(-19, 19, -22.5, Math.PI / 2, plazaStores.west);
   row(-19, 19, -22.5, -Math.PI / 2, plazaStores.east);
+  // The side rows stop 0.5 m short of the south row: close those corners.
+  for (const sx of [-1, 1]) colliders.box(sx * 27.5, 19.25, 10, 0.9, 0, 20);
   const unplaced = [...plazaStores.north, ...southWest, ...southEast, ...plazaStores.west, ...plazaStores.east];
   if (unplaced.length) console.warn(`No storefront left for: ${unplaced.map((x) => x.name).join(', ')}`);
   row(-52, -29.5, -3.2, Math.PI / 2);
@@ -387,7 +399,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
   row(-9, 9, -52, Math.PI);
   scene.add(houses);
   // Walk-in stores bake themselves (their doors and turntable must keep moving).
-  bake(houses, scene, { skip: (o) => !!o.userData.noBake });
+  bake(houses, scene, { skip: (o) => !!o.userData.noBake, dedupe: true });
   houses.updateMatrixWorld(true);
   for (const st of stores) scene.attach(st.built.group); // keep them when the (now empty) row groups go
   scene.remove(houses);

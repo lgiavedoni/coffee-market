@@ -535,7 +535,11 @@ async function boot() {
         minimap.visited.add(ws.info.id);
       }
     }
-    if (nearest) storeLights.forEach((l, i) => l.position.copy(nearest!.lights[i]));
+    if (nearest)
+      storeLights.forEach((l, i) => {
+        l.position.copy(nearest!.lights[i]);
+        l.intensity = nearest!.info.light ?? 11;
+      });
     if (roasteryFront && Math.hypot(roasteryFront.x - player.pos.x, roasteryFront.z - player.pos.z) < 2.5) passport.stamp('roastery');
   };
 
@@ -711,6 +715,7 @@ async function boot() {
       ui,
       store,
       crowd,
+      colliders,
       shops: () => world.stores.map((ws) => ({ id: ws.info.id, door: ws.door.toArray().map((v) => +v.toFixed(2)), outside: ws.outside.toArray().map((v) => +v.toFixed(2)), yaw: +ws.yaw.toFixed(3), inside: ws.contains(player.pos) })),
       passport: () => passport,
       scene,

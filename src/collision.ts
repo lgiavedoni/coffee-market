@@ -2,7 +2,7 @@
 // boxes or cylinders. Boxes and cylinders also stop the camera from passing through them.
 import * as THREE from 'three';
 
-type Box = { kind: 'box'; x: number; z: number; hx: number; hz: number; c: number; s: number; h: number; camera: boolean };
+type Box = { kind: 'box'; x: number; z: number; hx: number; hz: number; c: number; s: number; h: number; camera: boolean; solid: boolean };
 type Circle = { kind: 'circle'; x: number; z: number; r: number; h: number; camera: boolean };
 export type Collider = Box | Circle;
 
@@ -26,8 +26,8 @@ export class Colliders {
     return h;
   }
 
-  box(x: number, z: number, w: number, d: number, yaw = 0, h = 3, camera = true) {
-    this.list.push({ kind: 'box', x, z, hx: w / 2, hz: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), h, camera });
+  box(x: number, z: number, w: number, d: number, yaw = 0, h = 3, camera = true, solid = true) {
+    this.list.push({ kind: 'box', x, z, hx: w / 2, hz: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), h, camera, solid });
   }
 
   circle(x: number, z: number, r: number, h = 2, camera = false) {
@@ -53,6 +53,8 @@ export class Colliders {
           }
           continue;
         }
+        // Camera-only boxes (an open doorway seen from inside) don't stop people.
+        if (!k.solid) continue;
         // Into the box frame (yaw rotates local +z towards world +x).
         const rx = p.x - k.x;
         const rz = p.z - k.z;

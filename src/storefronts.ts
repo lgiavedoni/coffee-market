@@ -27,6 +27,8 @@ export interface LocalBox {
   d: number;
   h: number;
   camera: boolean;
+  /** False for a camera-only box (people walk through it). */
+  solid?: boolean;
 }
 
 export interface BuiltStore {
@@ -142,6 +144,9 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
     colliders.push({ x: s * (door / 2 + 0.1 + (w / 2 - door / 2 - 0.1) / 2), z: -0.15, w: w / 2 - door / 2 - 0.1, d: 0.4, h: H, camera: true });
   }
   place(group, box(w, H - 3.0, 0.35), frameMat, [0, 3.0 + (H - 3.0) / 2, -0.17]);
+  // The doorway stops the camera (not people): from inside, the view stays in the store instead of
+  // looking back through the lintel.
+  colliders.push({ x: 0, z: -0.15, w: door, d: 0.3, h: H, camera: true, solid: false });
 
   // Automatic sliding doors.
   const doorPanel = () => {
@@ -192,7 +197,7 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
 
   if (info.id === 'bmw') {
     const turntable = new THREE.Group();
-    turntable.position.set(0, 0, -depth * 0.52);
+    turntable.position.set(0, 0, -depth * 0.6);
     group.add(turntable);
     place(turntable, new THREE.CylinderGeometry(3.0, 3.05, 0.14, 64), new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.15, metalness: 0.6 }), [0, 0.07, 0]);
     place(turntable, new THREE.TorusGeometry(3.02, 0.025, 8, 96), new THREE.MeshBasicMaterial({ color: new THREE.Color(info.accent).multiplyScalar(2.2) }), [0, 0.12, 0], [Math.PI / 2, 0, 0], false);
@@ -200,8 +205,8 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
     car.position.y = 0.14;
     turntable.add(car);
     spinner = turntable;
-    items.push({ product: product('bmw-electric-sedan'), anchor: new THREE.Vector3(0, 0.9, -depth * 0.52), reach: 4.3, ring: 3.25, object: car });
-    circles.push({ x: 0, z: -depth * 0.52, r: 3.1 });
+    items.push({ product: product('bmw-electric-sedan'), anchor: new THREE.Vector3(0, 0.9, -depth * 0.6), reach: 4.3, ring: 3.25, object: car });
+    circles.push({ x: 0, z: -depth * 0.6, r: 3.1 });
     show('bmw-alloy-wheel', -w / 2 + 1.0, 0, -2.4, Math.PI / 2, { anchorY: 0.5 });
     colliders.push({ x: -w / 2 + 1.0, z: -2.4, w: 0.9, d: 0.9, h: 1, camera: false });
     show('bmw-kids-car', w / 2 - 1.3, 0, -2.2, -Math.PI / 2 - 0.5, { anchorY: 0.25, ring: 0.8 });
@@ -223,12 +228,19 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
     stockedShelf(group, -w / 2 + t + 0.2, -depth * 0.78, 2.4, Math.PI / 2, [0x26244a, 0x4a5a35, 0x2b2b2e, 0xc8102e, 0xd9d2c5], 7);
     stockedShelf(group, w / 2 - t - 0.2, -depth * 0.78, 2.4, -Math.PI / 2, [0x26244a, 0x8fa08a, 0x2b2b2e, 0xe8c690], 11);
   } else if (info.id === 'sephora') {
+    // Hero pieces on risers, larger than life so they read from the door; testers around them.
+    const riser = (x: number, z: number, color: number) => place(group, new THREE.CylinderGeometry(0.26, 0.28, 0.12, 40), new THREE.MeshStandardMaterial({ color, roughness: 0.25, metalness: 0.2 }), [x, 0.86, z]);
     table(0, -depth * 0.45, 1.6, 0.9, 0xffffff);
-    show('sephora-perfume', 0, 0.8, -depth * 0.45, -0.3, { anchorY: 0.1, ring: 0.7 });
+    riser(0, -depth * 0.45, 0x111111);
+    show('sephora-perfume', 0, 0.92, -depth * 0.45, -0.3, { anchorY: 0.25, ring: 0.7 }).scale.setScalar(2.2);
+    for (const [dx, dz, c] of [[-0.55, 0.18, 0xd9607a], [0.55, 0.2, 0xc9a45c], [-0.45, -0.22, 0xf2d29a], [0.5, -0.2, 0x8c1d18]] as const)
+      place(group, new RoundedBoxGeometry(0.09, 0.16, 0.09, 2, 0.02), new THREE.MeshStandardMaterial({ color: c, roughness: 0.3 }), [dx, 0.88, -depth * 0.45 + dz]);
     table(-w / 2 + 1.3, -depth * 0.72, 0.8, 1.6, 0x111111);
-    show('sephora-lipstick', -w / 2 + 1.3, 0.8, -depth * 0.72, Math.PI / 2, { anchorY: 0.1, ring: 0.7 });
+    riser(-w / 2 + 1.3, -depth * 0.72, 0xf2eee8);
+    show('sephora-lipstick', -w / 2 + 1.3, 0.92, -depth * 0.72, Math.PI / 2, { anchorY: 0.2, ring: 0.7 }).scale.setScalar(1.9);
     table(w / 2 - 1.3, -depth * 0.72, 0.8, 1.6, 0x111111);
-    show('sephora-serum', w / 2 - 1.3, 0.8, -depth * 0.72, -Math.PI / 2, { anchorY: 0.1, ring: 0.7 });
+    riser(w / 2 - 1.3, -depth * 0.72, 0xf2eee8);
+    show('sephora-serum', w / 2 - 1.3, 0.92, -depth * 0.72, -Math.PI / 2, { anchorY: 0.2, ring: 0.7 }).scale.setScalar(2.2);
     stockedShelf(group, -w / 2 + t + 0.2, -depth * 0.35, 2.6, Math.PI / 2, [0x111111, 0xc9a45c, 0xd9607a, 0xf2d29a, 0xffffff], 3);
     stockedShelf(group, w / 2 - t - 0.2, -depth * 0.35, 2.6, -Math.PI / 2, [0x111111, 0x8c1d18, 0xf2d29a, 0xe9e6e1], 5);
     stockedShelf(group, 0, -depth + t + 0.25, w - 1.6, 0, [0x111111, 0xc9a45c, 0xffffff, 0xd9607a, 0x8a4b12], 9);
@@ -250,7 +262,10 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
   }
 
   // Bake the static parts into a few meshes; the sliding doors and the turntable stay separate (they move).
-  bake(group, group, { skip: (o) => o === left || o === right || o === spinner });
+  // Indoors nothing needs to cast the moonlight's shadow; identical materials are merged.
+  bake(group, group, { skip: (o) => o === left || o === right || o === spinner, castShadow: false, dedupe: true });
+  // The moving parts bake into themselves (they still move as one piece each).
+  for (const part of [left, right, spinner]) if (part) bake(part, part, { castShadow: false, dedupe: true });
   group.userData.noBake = true;
 
   return {
@@ -268,8 +283,22 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
 }
 
 /** A closed store's front: a lowered roller shutter with a small sign. */
+let shutterMats: { face: THREE.Material; head: THREE.Material } | undefined;
 export function closedShutter(width = 2.6): THREE.Group {
   const g = new THREE.Group();
+  // One set of materials for every shutter, so the houses' bake merges them all.
+  shutterMats ??= { face: shutterFace(), head: new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 }) };
+  const shutter = new THREE.Mesh(new THREE.BoxGeometry(width, 2.9, 0.06), shutterMats.face);
+  shutter.position.set(0, 1.45, 0.03);
+  shutter.castShadow = true;
+  shutter.receiveShadow = true;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(width + 0.2, 0.32, 0.3), shutterMats.head);
+  head.position.set(0, 3.06, 0.1);
+  g.add(shutter, head);
+  return g;
+}
+
+function shutterFace() {
   const [c, ctx] = canvas(256, 288);
   for (let y = 0; y < 288; y += 12) {
     ctx.fillStyle = y % 24 ? '#7d8288' : '#8f949a';
@@ -284,12 +313,5 @@ export function closedShutter(width = 2.6): THREE.Group {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('CLOSED', 128, 143);
-  const shutter = new THREE.Mesh(new THREE.BoxGeometry(width, 2.9, 0.06), new THREE.MeshStandardMaterial({ map: texture(c), roughness: 0.5, metalness: 0.6 }));
-  shutter.position.set(0, 1.45, 0.03);
-  shutter.castShadow = true;
-  shutter.receiveShadow = true;
-  const head = new THREE.Mesh(new THREE.BoxGeometry(width + 0.2, 0.32, 0.3), new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 }));
-  head.position.set(0, 3.06, 0.1);
-  g.add(shutter, head);
-  return g;
+  return new THREE.MeshStandardMaterial({ map: texture(c), roughness: 0.5, metalness: 0.6 });
 }

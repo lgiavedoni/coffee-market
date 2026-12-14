@@ -15,6 +15,8 @@ export interface StoreInfo {
   floor: number;
   wall: number;
   accent: number;
+  /** Interior light strength (dark rooms need more). */
+  light?: number;
 }
 
 export interface DemoProduct {
@@ -33,7 +35,7 @@ export const STORES: Record<StoreId, StoreInfo> = {
   bmw: { id: 'bmw', name: 'BMW', tagline: 'Showroom', floor: 0x2a2b2f, wall: 0xdfe1e4, accent: 0x1c69d4 },
   lululemon: { id: 'lululemon', name: 'lululemon', tagline: 'Yoga & run', floor: 0xb89b78, wall: 0xf3efe8, accent: 0xc8102e },
   sephora: { id: 'sephora', name: 'Sephora', tagline: 'Beauty', floor: 0xe9e6e1, wall: 0xf7f5f2, accent: 0x111111 },
-  'bang-olufsen': { id: 'bang-olufsen', name: 'Bang & Olufsen', tagline: 'Sound', floor: 0x6b4c34, wall: 0x2b2a2c, accent: 0xb08d57 },
+  'bang-olufsen': { id: 'bang-olufsen', name: 'Bang & Olufsen', tagline: 'Sound', floor: 0x6b4c34, wall: 0x2b2a2c, accent: 0xb08d57, light: 24 },
 };
 
 const p = (id: string, store: StoreId, name: string, description: string, usd: number, eur: number, model = id): DemoProduct => ({
