@@ -9,6 +9,22 @@ export type Collider = Box | Circle;
 export class Colliders {
   readonly list: Collider[] = [];
   bounds = { minX: -20, maxX: 20, minZ: -16.5, maxZ: 17 };
+  private ceilings: { x: number; z: number; hx: number; hz: number; c: number; s: number; h: number }[] = [];
+
+  /** A room's ceiling (for the camera): inside the w × d rectangle around `center`, nothing above `h`. */
+  ceiling(center: THREE.Vector3, w: number, d: number, yaw: number, h: number) {
+    this.ceilings.push({ x: center.x, z: center.z, hx: w / 2, hz: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), h });
+  }
+
+  ceilingAt(x: number, z: number): number {
+    let h = Infinity;
+    for (const k of this.ceilings) {
+      const rx = x - k.x;
+      const rz = z - k.z;
+      if (Math.abs(rx * k.c - rz * k.s) <= k.hx && Math.abs(rx * k.s + rz * k.c) <= k.hz) h = Math.min(h, k.h);
+    }
+    return h;
+  }
 
   box(x: number, z: number, w: number, d: number, yaw = 0, h = 3, camera = true) {
     this.list.push({ kind: 'box', x, z, hx: w / 2, hz: d / 2, c: Math.cos(yaw), s: Math.sin(yaw), h, camera });

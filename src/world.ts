@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import type { Colliders } from './collision.ts';
 import { bake } from './merge.ts';
+import { GROUND_FLOOR, buildStore, closedShutter, type BuiltStore } from './storefronts.ts';
+import { STORES, type DemoProduct, type StoreId, type StoreInfo } from './store-products.ts';
 import { stallMaterials } from './stall.ts';
 import { cobblestones, facade, pbr, surface, type FacadeSpec } from './textures.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -111,6 +113,21 @@ export interface World {
   restSpots: THREE.Vector3[];
   tree: THREE.Object3D;
   lamps: THREE.Object3D[];
+  /** Walk-in stores around the plaza, in world coordinates. */
+  stores: WorldStore[];
+}
+
+export interface WorldStore {
+  info: StoreInfo;
+  built: BuiltStore;
+  /** World positions: door centre (on the shopfront), a point just outside it, and the products. */
+  door: THREE.Vector3;
+  outside: THREE.Vector3;
+  items: { product: DemoProduct; anchor: THREE.Vector3; reach: number; ring: number; object: THREE.Object3D }[];
+  lights: THREE.Vector3[];
+  yaw: number;
+  /** Is a world point inside the store's room? */
+  contains(p: THREE.Vector3): boolean;
 }
 
 export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders): World {
@@ -202,25 +219,35 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
   // customers/directory, read December 2026). Names as commercetools writes them; no logo artwork.
   const fascia = ['#1f2f2a', '#26244a', '#3a1f1f', '#1d2733', '#2a2a2a', '#3b2a1a'];
   let fasciaIndex = 0;
-  const store = (name: string) => ({ color: fascia[fasciaIndex++ % fascia.length], name, lit: true, brand: true });
+  // Names marked with a store id are open: you can walk in (src/storefronts.ts); the others are closed.
+  const openIds: Record<string, StoreId> = { BMW: 'bmw', lululemon: 'lululemon', Sephora: 'sephora', 'Bang & Olufsen': 'bang-olufsen' };
+  const store = (name: string) => ({ color: fascia[fasciaIndex++ % fascia.length], name, lit: true, brand: true, open: openIds[name] });
   const plazaStores = {
-    north: ['Sephora', 'lululemon', 'BMW', 'John Lewis', 'Ulta Beauty'].map(store),
-    west: ['L.L.Bean', 'Bang & Olufsen', 'Specsavers', 'Chanel'].map(store),
-    east: ['Clarks', 'PetSmart', 'JD Sports', 'Panasonic'].map(store),
+    north: ['John Lewis', 'BMW', 'Ulta Beauty', 'lululemon', 'Chanel'].map(store),
+    west: ['L.L.Bean', 'Bang & Olufsen', 'Specsavers', 'Clarks'].map(store),
+    east: ['PetSmart', 'JD Sports', 'Sephora', 'Panasonic'].map(store),
     south: ['Five Below', 'REWE', 'Screwfix', 'Woolworths'].map(store),
   };
+  const stores: WorldStore[] = [];
+  const houseFronts: { x: number; z: number; len: number; yaw: number }[] = [];
   const roofSnow = stallMaterials().snow;
   const roofDark = new THREE.MeshStandardMaterial({ color: 0x2a2220, roughness: 0.8 });
   const r = rng(2024);
   let houseSeed = 1;
   type Shop = NonNullable<FacadeSpec['shop']>;
   /** `stores`: shops for the houses whose centre is within `visible` of the row's middle (the rest are hidden). */
-  const row = (x0: number, x1: number, frontZ: number, yaw: number, stores: Shop[] = [], visible = Infinity) => {
+  const row = (x0: number, x1: number, frontZ: number, yaw: number, queue: Shop[] = [], visible = Infinity) => {
     // Build along local x at local z = 0 (front facing +z), then rotate/translate.
     const g = new THREE.Group();
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    /** Row-local (x, z) → world (x, z): the row group is rotated by yaw around the origin. */
+    const toWorld = (lx: number, lz: number) => new THREE.Vector3(lx * cos + (lz + frontZ) * sin, 0, -lx * sin + (lz + frontZ) * cos);
     let x = x0;
     while (x < x1 - 0.5) {
       let w = 6.5 + r() * 4;
+      // An open store needs room for its showroom.
+      if (Math.abs(x + 5) < visible && queue[0]?.open && x1 - x >= 14) w = 10;
       if (x1 - x - w < 4) w = x1 - x;
       const cx = x + w / 2;
       x += w;
@@ -235,23 +262,76 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
         plaster: plasters[Math.floor(r() * plasters.length)],
         trim: trims[Math.floor(r() * trims.length)],
         shutters: shutters[Math.floor(r() * shutters.length)],
-        shop: Math.abs(cx) < visible && stores.length ? stores.shift() : r() < 0.45 ? shops[Math.floor(r() * shops.length)] : undefined,
+        shop: Math.abs(cx) < visible && queue.length ? queue.shift() : r() < 0.45 ? shops[Math.floor(r() * shops.length)] : undefined,
         seed: houseSeed++,
       };
       const f = facade(spec);
       const front = new THREE.MeshStandardMaterial({ map: f.map, emissiveMap: f.emissiveMap, emissive: 0xffffff, emissiveIntensity: 1.6, roughnessMap: f.roughnessMap, roughness: 1, metalness: 0 });
       const plain = new THREE.MeshStandardMaterial({ color: new THREE.Color(spec.plaster).multiplyScalar(0.7), roughness: 0.95 });
-      const bodyGeo = new THREE.BoxGeometry(w, h, depth);
+      const openId = spec.shop?.open;
+      // A walk-in store keeps only the floors above its ground-floor room as a solid block.
+      const base = openId ? GROUND_FLOOR : 0;
+      const bodyGeo = new THREE.BoxGeometry(w, h - base, depth);
       // Faces: +x, -x, +y, -y, +z (front), -z. Two materials → three draw groups instead of six.
       bodyGeo.clearGroups();
       bodyGeo.addGroup(0, 24, 0);
       bodyGeo.addGroup(24, 6, 1);
       bodyGeo.addGroup(30, 6, 0);
+      if (base) {
+        // The facade texture spans the full height: map only its upper part onto the shorter block.
+        const uv = bodyGeo.attributes.uv as THREE.BufferAttribute;
+        const v0 = base / h;
+        for (let k = 16; k < 20; k++) uv.setY(k, v0 + uv.getY(k) * (1 - v0));
+      }
       const body = new THREE.Mesh(bodyGeo, [plain, front]);
-      body.position.set(cx, h / 2, -depth / 2);
+      body.position.set(cx, base + (h - base) / 2, -depth / 2);
       body.receiveShadow = true;
       body.castShadow = true;
       g.add(body);
+      if (openId) {
+        const info = STORES[openId];
+        const built = buildStore(info, w, depth);
+        built.group.position.set(cx, 0, 0);
+        g.add(built.group);
+        for (const b of built.colliders) {
+          const c = toWorld(cx + b.x, b.z);
+          colliders.box(c.x, c.z, b.w, b.d, yaw, b.h, b.camera);
+        }
+        for (const c0 of built.circles) {
+          const c = toWorld(cx + c0.x, c0.z);
+          colliders.circle(c.x, c.z, c0.r, 1.5);
+        }
+        const room = { cx, w, depth };
+        stores.push({
+          info,
+          built,
+          door: toWorld(cx, 0),
+          outside: toWorld(cx, 1.6),
+          items: built.items.map((it) => {
+            const a = toWorld(cx + it.anchor.x, it.anchor.z);
+            a.y = it.anchor.y;
+            return { product: it.product, anchor: a, reach: it.reach, ring: it.ring, object: it.object };
+          }),
+          lights: built.lights.map((l) => toWorld(cx + l.x, l.z).setY(l.y)),
+          yaw,
+          contains: (p) => {
+            // World → row-local: undo the rotation, then the front-line offset.
+            const lx = p.x * cos - p.z * sin;
+            const lz = p.x * sin + p.z * cos - frontZ;
+            return Math.abs(lx - room.cx) < room.w / 2 - 0.25 && lz < -0.15 && lz > -room.depth + 0.25;
+          },
+        });
+        colliders.ceiling(toWorld(cx, -depth / 2), w, depth, yaw, GROUND_FLOOR - 0.3);
+      } else {
+        const c = toWorld(cx, -depth / 2);
+        colliders.box(c.x, c.z, w, depth, yaw, 20);
+        if (spec.shop?.brand) {
+          const shutter = closedShutter(Math.min(2.8, w * 0.32));
+          shutter.position.set(cx, 0, 0);
+          g.add(shutter);
+        }
+        if (Math.abs(cx) < visible) houseFronts.push({ ...toWorld(cx, 0.8), len: w, yaw });
+      }
       // Cornice ledges give the facade some relief.
       const ledge = new THREE.MeshStandardMaterial({ color: new THREE.Color(spec.trim).multiplyScalar(0.8), roughness: 0.8 });
       for (const ly of [h - 0.2, 4.0]) {
@@ -306,14 +386,17 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
   row(29.5, 52, -3.2, -Math.PI / 2);
   row(-9, 9, -52, Math.PI);
   scene.add(houses);
-  bake(houses, scene);
+  // Walk-in stores bake themselves (their doors and turntable must keep moving).
+  bake(houses, scene, { skip: (o) => !!o.userData.noBake });
+  houses.updateMatrixWorld(true);
+  for (const st of stores) scene.attach(st.built.group); // keep them when the (now empty) row groups go
   scene.remove(houses);
-  colliders.box(0, -24, 70, 10, 0, 20);
-  colliders.box(0, 24.5, 70, 10, 0, 20);
-  colliders.box(-27.5, 0, 10, 40, 0, 20);
-  colliders.box(27.5, 0, 10, 40, 0, 20);
-  for (const [x, z, len, yaw] of [[0, -18.2, 40, 0], [-21.7, 0, 34, Math.PI / 2], [21.7, 0, 34, -Math.PI / 2], [-12, 18.7, 17, Math.PI], [12, 18.7, 17, Math.PI]] as const)
-    bank(x, z, len, yaw);
+  // Snow banked against the houses that face the plaza (not in front of a store's door).
+  for (const f of houseFronts) {
+    bank(f.x, f.z, f.len, f.yaw);
+    colliders.box(f.x, f.z, f.len, 1.3, f.yaw, 0.4, false);
+  }
+  colliders.bounds = { minX: -33, maxX: 33, minZ: -30, maxZ: 19 };
 
   // Entrance arch over the gap in the south row.
   const iron = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.45, metalness: 0.85 });
@@ -690,6 +773,10 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
         float d = -mv.z;
         gl_PointSize = uPx * (0.018 + seed * 0.02) * 900.0 / d;
         vAlpha = smoothstep(0.4, 2.0, d) * (1.0 - smoothstep(18.0, 26.0, d)) * step(0.0, p.y);
+        // No snow indoors: below the eaves, flakes behind the house fronts are hidden (the street gap in the
+        // south row stays open).
+        float behind = max(max(step(22.4, abs(p.x)), step(p.z, -18.9)), step(19.4, p.z) * step(3.2, abs(p.x)));
+        vAlpha *= 1.0 - behind * step(p.y, 5.0);
         // Flakes near the lights catch warm light.
         vWarm = smoothstep(9.0, 3.0, p.y) * 0.5 + 0.2;
       }`,
@@ -718,6 +805,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
     tree,
     lamps,
     restSpots,
+    stores,
     update(dt, camera) {
       skyU.uTime.value += dt;
       snowShader.uniforms.uTime.value += dt;

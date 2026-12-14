@@ -14,7 +14,8 @@ import { Store } from './store.ts';
 import { ApiError, api } from './api.ts';
 import { UI } from './ui.ts';
 import { formatMoney } from './util.ts';
-import { buildWorld } from './world.ts';
+import { buildWorld, type WorldStore } from './world.ts';
+import { Minimap, Passport } from './hud.ts';
 import { HOUSE_BRAND_CATEGORY_KEY, loadBrand } from './brand.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -202,7 +203,25 @@ async function boot() {
   world.restSpots.forEach((p, i) => i % 2 === 0 && crowd.addSpot(p, p.clone().add(new THREE.Vector3(-0.65, 1.1, 0))));
   crowd.addSipper(world.restSpots[1], world.restSpots[1].clone().add(new THREE.Vector3(0.65, 0, 0)), 801);
   crowd.addSipper(world.restSpots[6], world.restSpots[6].clone().add(new THREE.Vector3(0.65, 0, 0)), 802);
+  // A clerk in every walk-in store; shoppers also stop to look in the store windows.
+  scene.updateMatrixWorld(true);
+  world.stores.forEach((ws, i) => {
+    const spot = new THREE.Object3D();
+    spot.position.copy(ws.built.group.localToWorld(ws.built.clerk.clone()));
+    spot.rotation.y = ws.yaw;
+    crowd.addVendor(`store-${ws.info.id}`, spot, 'clerk', 71 + i * 13);
+    colliders.circle(spot.position.x, spot.position.z, 0.3);
+    const off = new THREE.Vector3(Math.cos(ws.yaw), 0, -Math.sin(ws.yaw)).multiplyScalar(2.4);
+    crowd.addSpot(ws.outside.clone().add(off).addScaledVector(new THREE.Vector3(Math.sin(ws.yaw), 0, Math.cos(ws.yaw)), 0.6), ws.door.clone().add(off).setY(1.4));
+  });
   crowd.populate(colliders);
+
+  // Two lights travel with you between the walk-in stores (a fixed number of lights: no shader rebuilds).
+  const storeLights = [0, 1].map(() => {
+    const l = new THREE.PointLight(0xfff0dc, 11, 10, 2);
+    scene.add(l);
+    return l;
+  });
 
   // You: one of the three looks offered on the start screen (remembered between visits).
   const savedLook = PLAYER_LOOKS.findIndex((l) => l.id === localStorage.getItem('coffee-market.look'));
@@ -248,7 +267,8 @@ async function boot() {
     onPanel(kind) {
       // The product card keeps mouse-look (E adds, 1/2 pick a size; Esc frees the mouse). Basket and
       // checkout need the mouse; when they close, mouse-look comes back if it was on before.
-      if (kind && kind !== 'product') {
+      document.body.classList.toggle('panel-open', !!kind);
+      if (kind && kind !== 'product' && kind !== 'demo') {
         if (input.locked) relock = true;
         input.unlock();
       } else if (!kind && relock) {
@@ -273,6 +293,12 @@ async function boot() {
       sound.chime();
       crowd.wave('checkout');
       me.clearBasket();
+      passport.stamp('order');
+    },
+    onWish(p) {
+      sound.pop();
+      crowd.wave(`store-${p.store}`);
+      passport.stamp('wish');
     },
     onError() {
       sound.error();
@@ -339,7 +365,8 @@ async function boot() {
   }, 45_000);
 
   // ---- focus: which bag (or the till) the player is facing --------------------------------------------
-  type Focus = { kind: 'slot'; slot: Slot } | { kind: 'till' };
+  type StoreFocusItem = WorldStore['items'][number];
+  type Focus = { kind: 'slot'; slot: Slot } | { kind: 'till' } | { kind: 'demo'; item: StoreFocusItem; store: WorldStore };
   let focus: Focus | undefined;
   let hover: Slot | undefined;
   const raycaster = new THREE.Raycaster();
@@ -392,6 +419,21 @@ async function boot() {
         best = { kind: 'slot', slot: s };
       }
     }
+    // Products in the walk-in stores (big ones, like the car, can be picked from further away).
+    for (const ws of world.stores)
+      for (const it of ws.items) {
+        const dx = it.anchor.x - player.pos.x;
+        const dz = it.anchor.z - player.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > it.reach) continue;
+        const dot = (dx * f.x + dz * f.z) / Math.max(d, 1e-3);
+        if (dot < 0.2) continue;
+        const score = (d / it.reach) * 1.9 * (1.7 - dot);
+        if (score < bestScore) {
+          bestScore = score;
+          best = { kind: 'demo', item: it, store: ws };
+        }
+      }
     const tdx = registerPos.x - player.pos.x;
     const tdz = registerPos.z - player.pos.z;
     const td = Math.hypot(tdx, tdz);
@@ -424,9 +466,77 @@ async function boot() {
       void ui.addOpenProduct();
       return;
     }
+    if (ui.kind === 'demo' && ui.demoOpen && !(focus?.kind === 'demo' && focus.item.product.id !== ui.demoOpen.id)) {
+      ui.toggleWish();
+      return;
+    }
     if (focus?.kind === 'slot') openProduct(focus.slot);
+    else if (focus?.kind === 'demo') ui.showDemoProduct(focus.item.product, focus.store.info.name);
     else if (focus?.kind === 'till') void ui.showCheckout();
-    else if (crowd.runnerNear(player.pos, 2.6)) ui.toast('<b>“Cold brew, obviously.”</b> <span class="muted">· the winter runner</span>');
+    else if (crowd.runnerNear(player.pos, 2.6)) {
+      ui.toast('<b>“Cold brew, obviously.”</b> <span class="muted">· the winter runner</span>');
+      passport.stamp('runner');
+    }
+  };
+
+  // ---- walk-in stores, passport, minimap -------------------------------------------------------------
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 64), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.39, 0.35, 1).multiplyScalar(2.5), transparent: true, opacity: 0.8, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.visible = false;
+  scene.add(ring);
+  const roasteryFront = stalls.find((st) => st.brand)?.browseSpot.getWorldPosition(new THREE.Vector3());
+  const passport = new Passport([
+    { id: 'roastery', label: 'Visit the commercetools Roastery' },
+    { id: 'basket', label: 'Put coffee in your basket' },
+    { id: 'order', label: 'Pay at the till' },
+    ...world.stores.map((ws) => ({ id: `store-${ws.info.id}`, label: `Walk into ${ws.info.name}` })),
+    { id: 'wish', label: 'Save something to your wishlist' },
+    { id: 'runner', label: 'Say hi to the winter runner' },
+  ]);
+  passport.onStamp = (st, n, total) => {
+    sound.pop();
+    ui.toast(n === total ? `<b>Passport complete!</b> You found everything in the market.` : `Stamp: <b>${st.label}</b> · ${n}/${total}`);
+    if (n === total) sound.chime();
+  };
+  store.addEventListener('cart', () => {
+    if (store.cart?.itemCount) passport.stamp('basket');
+  });
+  const minimap = new Minimap(
+    stalls.map((st) => {
+      const p = st.group.position;
+      return { x: p.x, z: p.z, w: st.width, d: st.depth, yaw: st.group.rotation.y, kind: st.kind === 'checkout' ? 'checkout' : st.brand ? 'roastery' : 'shop' };
+    }),
+    world.stores.map((ws) => ({ id: ws.info.id, name: ws.info.name, door: ws.door, yaw: ws.yaw, width: ws.built.width, depth: ws.built.depth }))
+  );
+  for (const ws of world.stores) if (passport.has(`store-${ws.info.id}`)) minimap.visited.add(ws.info.id);
+
+  const updateStores = (dt: number) => {
+    let nearest: WorldStore | undefined;
+    let nearestD = Infinity;
+    for (const ws of world.stores) {
+      const d = Math.hypot(ws.door.x - player.pos.x, ws.door.z - player.pos.z);
+      const inside = ws.contains(player.pos);
+      // Doors slide open when someone is near.
+      const near = inside || d < 3.6 || crowd.positions().some((p) => Math.hypot(ws.door.x - p.x, ws.door.z - p.z) < 2.2);
+      const doors = ws.built.doors;
+      const open = Math.max(0, Math.min(1, ((doors.left.userData.open as number) ?? 0) + (near ? dt * 2.5 : -dt * 1.6)));
+      doors.left.userData.open = open;
+      const slide = open * open * (3 - 2 * open) * (doors.width / 2 - 0.05);
+      doors.left.position.x = -doors.width / 4 - slide;
+      doors.right.position.x = doors.width / 4 + slide;
+      if (ws.built.spinner) ws.built.spinner.rotation.y += dt * 0.25;
+      const score = inside ? -1 : d;
+      if (score < nearestD) {
+        nearestD = score;
+        nearest = ws;
+      }
+      if (inside) {
+        passport.stamp(`store-${ws.info.id}`);
+        minimap.visited.add(ws.info.id);
+      }
+    }
+    if (nearest) storeLights.forEach((l, i) => l.position.copy(nearest!.lights[i]));
+    if (roasteryFront && Math.hypot(roasteryFront.x - player.pos.x, roasteryFront.z - player.pos.z) < 2.5) passport.stamp('roastery');
   };
 
   // ---- loop ---------------------------------------------------------------------------------------------
@@ -449,14 +559,17 @@ async function boot() {
       else if (code === 'Tab') ui.kind === 'basket' ? ui.close() : ui.showBasket();
       else if (code === 'Escape') ui.close();
       else if (code === 'KeyM') sound.setMuted(!sound.muted);
+      else if (code === 'KeyP') passport.toggle();
       else if ((code === 'Digit1' || code === 'Digit2') && ui.kind === 'product') ui.selectVariant(code === 'Digit1' ? 0 : 1);
     }
 
     player.update(dt, input, rig.yaw, colliders, crowd.positions());
     focus = computeFocus();
-    me.update(dt, player.speed, player.turnRate, focus?.kind === 'slot' ? focus.slot.anchor : focus?.kind === 'till' ? registerPos : undefined);
+    me.update(dt, player.speed, player.turnRate, focus?.kind === 'slot' ? focus.slot.anchor : focus?.kind === 'till' ? registerPos : focus?.kind === 'demo' ? focus.item.anchor : undefined);
     crowd.update(dt, player.pos, colliders);
+    rig.speed = player.speed;
     rig.update(dt, input, player.pos, colliders);
+    updateStores(dt);
     world.update(dt, camera);
     sound.update(dt);
 
@@ -469,6 +582,11 @@ async function boot() {
       if (s && s.anchor.distanceTo(player.pos) > 3.4) ui.close();
     }
     if ((ui.kind === 'checkout' || ui.kind === 'order') && registerPos.distanceTo(player.pos) > 5 && !ui.isTyping()) ui.close();
+    if (ui.kind === 'demo' && ui.demoOpen) {
+      const it = world.stores.flatMap((w) => w.items).find((x) => x.product.id === ui.demoOpen!.id);
+      if (it && Math.hypot(it.anchor.x - player.pos.x, it.anchor.z - player.pos.z) > it.reach + 1.5) ui.close();
+      else if (player.speed > 0.2 && focus?.kind === 'demo' && focus.item.product.id !== ui.demoOpen.id) ui.showDemoProduct(focus.item.product, focus.store.info.name);
+    }
 
     // Bags flying into the basket.
     for (let i = flyers.length - 1; i >= 0; i--) {
@@ -497,6 +615,10 @@ async function boot() {
         const v = focusSlot.product.variants[0];
         const at = project(focusSlot.anchor.clone().add(new THREE.Vector3(0, 0.48, 0)));
         ui.setPrompt(at.behind ? null : at.x, at.y, focusSlot.product.name, `${v.size} · ${formatMoney(v.discounted ?? v.price, store.market.locale)}${focusSlot.product.variants.length > 1 ? ` · ${focusSlot.product.variants.length} sizes` : ''}`);
+      } else if (focus?.kind === 'demo') {
+        const at = project(focus.item.anchor.clone().add(new THREE.Vector3(0, 0.55, 0)));
+        const cur = store.market.currency;
+        ui.setPrompt(at.behind ? null : at.x, at.y, focus.item.product.name, `${focus.store.info.name} · ${formatMoney({ centAmount: focus.item.product.price[cur], currencyCode: cur, fractionDigits: 2 }, store.market.locale)} · demo`);
       } else if (focus?.kind === 'till') {
         const at = project(registerPos.clone().add(new THREE.Vector3(0, 0.6, 0)));
         const c = store.cart;
@@ -517,6 +639,15 @@ async function boot() {
       } else ui.setMarker(at.x, Math.min(h - 80, Math.max(140, at.y)), false);
     } else ui.setMarker(null);
 
+    // The focus ring under a store product.
+    if (focus?.kind === 'demo') {
+      ring.visible = true;
+      ring.position.set(focus.item.anchor.x, 0.035, focus.item.anchor.z);
+      ring.scale.setScalar(focus.item.ring);
+      (ring.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.3 * Math.sin(elapsed * 5);
+    } else ring.visible = false;
+    minimap.update(player.pos, player.yaw, crowd.positions());
+
     renderer.render(dt);
     requestAnimationFrame(frame);
   };
@@ -529,6 +660,7 @@ async function boot() {
       state: () => ({
         pos: player.pos.toArray().map((v) => +v.toFixed(2)),
         yaw: +player.yaw.toFixed(2),
+        speed: +player.speed.toFixed(2),
         focus: focus?.kind === 'slot' ? focus.slot.product.name : focus?.kind,
         panel: ui.kind,
         cart: store.cart && { id: store.cart.id, items: store.cart.itemCount, total: store.cart.total, codes: store.cart.discountCodes },
@@ -579,6 +711,8 @@ async function boot() {
       ui,
       store,
       crowd,
+      shops: () => world.stores.map((ws) => ({ id: ws.info.id, door: ws.door.toArray().map((v) => +v.toFixed(2)), outside: ws.outside.toArray().map((v) => +v.toFixed(2)), yaw: +ws.yaw.toFixed(3), inside: ws.contains(player.pos) })),
+      passport: () => passport,
       scene,
       camera,
       gl: glRenderer,

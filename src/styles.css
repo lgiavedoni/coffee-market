@@ -107,6 +107,26 @@ code { font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 0.92em; c
 .marker.edge-left span::before { content: '← '; }
 .crosshair { display: none; }
 
+/* ---- passport & minimap ---- */
+.passport {
+  position: fixed; top: 108px; left: 18px; width: 270px; z-index: 4; border-radius: var(--radius);
+  background: var(--surface); backdrop-filter: blur(14px); box-shadow: var(--shadow); color: var(--plum); overflow: hidden;
+  transition: box-shadow 0.3s, transform 0.3s;
+}
+.passport.flash { box-shadow: 0 0 0 3px var(--yellow), var(--shadow); transform: scale(1.03); }
+.passport-head { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 14px; border: 0; background: transparent; cursor: pointer; font: 700 13px Archivo, Roboto, sans-serif; color: var(--plum); min-height: 40px; }
+.passport-head::before { content: ''; width: 14px; height: 14px; border-radius: 4px; background: var(--violet); box-shadow: inset 0 0 0 3px #fff; margin-right: 2px; }
+.passport-head span:first-child { flex: 1; text-align: left; }
+.passport-count { padding: 2px 8px; border-radius: 999px; background: var(--yellow); font-size: 12px; }
+.passport ol { list-style: none; margin: 0; padding: 0 14px 12px; display: none; gap: 6px; font-size: 12.5px; }
+.passport.open ol { display: grid; }
+.passport li { display: flex; gap: 8px; align-items: center; color: var(--plum-soft); }
+.passport li::before { content: ''; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--earth-mid); flex: 0 0 14px; box-sizing: border-box; }
+.passport li.done { color: var(--plum); }
+.passport li.done::before { background: var(--teal); border-color: var(--teal); box-shadow: inset 0 0 0 3px #fff; }
+.minimap { position: fixed; right: 18px; bottom: 18px; width: 200px; height: 200px; border-radius: 16px; z-index: 4; box-shadow: var(--shadow); border: 3px solid var(--surface-solid); background: #d8d0c2; }
+body.panel-open .minimap { opacity: 0; pointer-events: none; }
+
 /* ---- side panel ---- */
 .panel {
   position: fixed; top: 92px; right: 18px; bottom: 18px; width: min(430px, calc(100vw - 36px)); z-index: 6;
@@ -198,7 +218,7 @@ code { font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 0.92em; c
   font-size: 12px; color: var(--plum-soft); z-index: 4; transition: opacity 0.6s;
 }
 .help.faded { opacity: 0.35; }
-.toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: grid; gap: 8px; z-index: 7; justify-items: center; }
+.toasts { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); display: grid; gap: 8px; z-index: 7; justify-items: center; }
 .toast {
   padding: 11px 16px; border-radius: 12px; background: var(--surface-solid); color: var(--plum); font-size: 14px;
   box-shadow: var(--shadow); animation: toast 0.25s ease-out; max-width: 560px; border-left: 0;
@@ -244,4 +264,7 @@ code { font-family: 'Roboto Mono', ui-monospace, monospace; font-size: 0.92em; c
 .look svg { width: 70px; height: 140px; display: block; }
 .fine { font-size: 12px; color: var(--plum-soft); margin: 14px 0 0; line-height: 1.5; }
 
-body.shot .topbar, body.shot .help, body.shot .toasts, body.shot .prompt, body.shot .marker, body.shot .panel { display: none !important; }
+body.shot .topbar, body.shot .help, body.shot .toasts, body.shot .prompt, body.shot .marker, body.shot .panel, body.shot .passport, body.shot .minimap { display: none !important; }
+.demo-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(99, 89, 255, 0.07); color: var(--plum); font-size: 12.5px; line-height: 1.45; }
+.wish { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--earth-line); font-size: 13px; }
+.wish img { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--earth); }

@@ -3,12 +3,13 @@
 // Everything shown about money comes from the commercetools cart or price selection.
 import type { CartView, CatalogProduct, CheckoutRequest, Country, Money, ShippingOption } from '../shared/types.ts';
 import type { Store } from './store.ts';
+import { DEMO_PRODUCTS, STORES, type DemoProduct } from './store-products.ts';
 import { formatMoney } from './util.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-export type PanelKind = 'product' | 'basket' | 'checkout' | 'order';
+export type PanelKind = 'product' | 'demo' | 'basket' | 'checkout' | 'order';
 
 export interface UIHooks {
   onPanel(kind: PanelKind | undefined): void;
@@ -17,6 +18,8 @@ export interface UIHooks {
   onMarket(country: Country): void;
   onError(): void;
   onWayToCheckout(): void;
+  onWish?(p: DemoProduct): void;
+  onWished?(): void;
 }
 
 const ADDRESS: Record<Country, CheckoutRequest['address'] & { email: string }> = {
@@ -160,6 +163,7 @@ export class UI {
     if (!this.kind) return;
     this.kind = undefined;
     this.productOpen = undefined;
+    this.demoOpen = undefined;
     this.panel.classList.add('hidden');
     this.panel.innerHTML = '';
     this.hooks.onPanel(undefined);
@@ -312,13 +316,68 @@ export class UI {
       });
   }
 
+  // ---- store products (demo, defined in code) ------------------------------------------------------
+
+  demoOpen?: DemoProduct;
+  private wishlist = new Set<string>(JSON.parse(localStorage.getItem('coffee-market.wishlist') ?? '[]') as string[]);
+
+  private demoPrice(p: DemoProduct) {
+    const cur = this.store.market.currency;
+    return this.money({ centAmount: p.price[cur], currencyCode: cur, fractionDigits: 2 });
+  }
+
+  /** A product from one of the walk-in stores: shown with a demo price, can be saved to the wishlist. */
+  showDemoProduct(p: DemoProduct, storeName: string) {
+    this.demoOpen = p;
+    const saved = this.wishlist.has(p.id);
+    this.open(
+      'demo',
+      `<div class="panel-head"><span class="eyebrow">${esc(storeName)} · store</span><button class="close">Esc</button></div>
+       <div class="panel-body">
+         <img class="product-img" src="${esc(p.image)}" alt="" style="object-fit: contain">
+         <h2>${esc(p.name)}</h2>
+         <p class="desc">${esc(p.description)}</p>
+         <div class="row" style="font-size: 22px; font-weight: 800; font-family: Archivo, sans-serif"><span>${this.demoPrice(p)}</span><span class="chip">${esc(storeName)}</span></div>
+         <p class="demo-note">Demo product, defined in the game: it is not in commercetools yet, so it can't be ordered. Save it to your wishlist for now.</p>
+       </div>
+       <div class="panel-foot">
+         <button class="primary" id="wishBtn">${saved ? 'Saved to wishlist ✓' : 'Save to wishlist'}</button>
+         <div class="source" style="text-align:center"><kbd>E</kbd> save · <kbd>Esc</kbd> frees the mouse, again to close</div>
+       </div>`
+    );
+    $('#wishBtn').addEventListener('click', () => this.toggleWish());
+  }
+
+  toggleWish() {
+    const p = this.demoOpen;
+    if (!p) return;
+    const store = this.panel.querySelector('.eyebrow')?.textContent?.replace(/ · store$/, '') ?? '';
+    if (this.wishlist.has(p.id)) this.wishlist.delete(p.id);
+    else {
+      this.wishlist.add(p.id);
+      this.toast(`Saved <b>${esc(p.name)}</b> to your wishlist`);
+      this.hooks.onWish?.(p);
+      this.hooks.onWished?.();
+    }
+    localStorage.setItem('coffee-market.wishlist', JSON.stringify([...this.wishlist]));
+    if (this.kind === 'demo') this.showDemoProduct(p, store);
+  }
+
+  private wishlistHtml() {
+    const items = DEMO_PRODUCTS.filter((p) => this.wishlist.has(p.id));
+    if (!items.length) return '';
+    return `<h3>Wishlist · from the stores</h3>${items
+      .map((p) => `<div class="wish"><img src="${esc(p.image)}" alt=""><div><div style="font-weight:700">${esc(p.name)}</div><div class="muted" style="font-size:12px">${esc(STORES[p.store].name)} · not in commercetools yet</div></div><div style="font-weight:700">${this.demoPrice(p)}</div></div>`)
+      .join('')}`;
+  }
+
   showBasket() {
     const cart = this.store.cart;
     const body =
-      cart && cart.lines.length
+      (cart && cart.lines.length
         ? `${this.linesHtml(cart, true)}<h3>Summary</h3>${this.totalsHtml(cart, false)}
            <p class="source">Totals, discounts and tax are calculated by commercetools for cart <code>${esc(cart.id.slice(0, 8))}…</code> (${esc(cart.currency)}, ${esc(cart.country)}).</p>`
-        : `<div class="empty">Your basket is empty.<br>Walk up to a stall and press <kbd>E</kbd> on a bag of coffee.</div>`;
+        : `<div class="empty">Your basket is empty.<br>Walk up to a stall and press <kbd>E</kbd> on a bag of coffee.</div>`) + this.wishlistHtml();
     this.open(
       'basket',
       `<div class="panel-head"><span class="eyebrow">Basket · ${esc(this.store.market.label)}</span><button class="close">Esc</button></div>

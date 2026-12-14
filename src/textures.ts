@@ -1,6 +1,7 @@
 // Procedural textures drawn on canvases: cobblestones, wood, plaster facades, burlap, wicker, snow,
 // chalkboards. No image files are loaded for the scene.
 import * as THREE from 'three';
+import type { StoreId } from './store-products.ts';
 import { canvas, normalFromHeight, noise, rng, smoothstep, texture } from './util.ts';
 
 export interface PbrMaps {
@@ -221,7 +222,7 @@ export interface FacadeSpec {
   trim: string;
   shutters?: string;
   /** Ground-floor shop sign. `brand`: a commercetools customer's store, in a lit sans-serif sign. */
-  shop?: { color: string; name: string; lit: boolean; brand?: boolean };
+  shop?: { color: string; name: string; lit: boolean; brand?: boolean; open?: StoreId };
   seed: number;
 }
 

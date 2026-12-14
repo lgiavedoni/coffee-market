@@ -41,13 +41,20 @@
 
     <aside id="panel" class="panel hidden" aria-live="polite"></aside>
 
+    <section id="passport" class="passport" aria-label="Market passport">
+      <button type="button" class="passport-head"><span>Market passport</span><span class="passport-count">0/0</span></button>
+      <ol></ol>
+    </section>
+    <canvas id="minimap" class="minimap" aria-label="Map of the market"></canvas>
+
     <div id="help" class="help">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span>
-      <span><kbd>Shift</kbd> run</span>
+      <span>hold to speed up · <kbd>Shift</kbd> sprint</span>
       <span><kbd>Mouse</kbd> look · click to capture</span>
       <span><kbd>Wheel</kbd> zoom</span>
       <span><kbd>E</kbd> pick up / pay</span>
       <span><kbd>Tab</kbd> basket</span>
+      <span><kbd>P</kbd> passport</span>
       <span><kbd>M</kbd> sound</span>
     </div>
     <div id="toasts" class="toasts"></div>
