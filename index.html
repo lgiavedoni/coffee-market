@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Coffee Market · commercetools</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23191741'/><ellipse cx='32' cy='32' rx='15' ry='21' transform='rotate(28 32 32)' fill='%23FFC806'/><path d='M27 13c8 9 2 29 10 38' stroke='%23191741' stroke-width='4' fill='none' stroke-linecap='round'/></svg>" />
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <div id="prompt" class="prompt hidden" aria-live="polite">
+      <kbd>E</kbd>
+      <div><div class="prompt-name"></div><div class="prompt-sub"></div></div>
+    </div>
+    <div id="marker" class="marker hidden"><span>Pay here</span></div>
+    <div id="crosshair" class="crosshair"></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-row">
+          <img src="/brand/ct-logo.svg" alt="commercetools" />
+          <span class="sep" aria-hidden="true"></span>
+          <div class="logo">Coffee Market</div>
+        </div>
+        <div class="live" id="live"><span class="dot"></span><span id="liveText">Connecting to commercetools…</span></div>
+      </div>
+      <div class="top-actions">
+        <div class="switch" id="marketSwitch" role="group" aria-label="Market">
+          <button data-country="US">US · USD</button>
+          <button data-country="DE">DE · EUR</button>
+        </div>
+        <button id="basketBtn" class="basket-btn" title="Basket (Tab)">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 9h14l-1.3 10.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9L5 9Zm3-1a4 4 0 0 1 8 0h-2a2 2 0 0 0-4 0H8Z"/></svg>
+          <span id="basketCount">0</span>
+          <span id="basketTotal" class="muted"></span>
+        </button>
+      </div>
+    </header>
+
+    <aside id="panel" class="panel hidden" aria-live="polite"></aside>
+
+    <div id="help" class="help">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span>
+      <span><kbd>Shift</kbd> run</span>
+      <span><kbd>Mouse</kbd> look · click to capture</span>
+      <span><kbd>Wheel</kbd> zoom</span>
+      <span><kbd>E</kbd> pick up / pay</span>
+      <span><kbd>Tab</kbd> basket</span>
+      <span><kbd>M</kbd> sound</span>
+    </div>
+    <div id="toasts" class="toasts"></div>
+
+    <div id="loading" class="loading">
+      <div class="loading-card">
+        <img class="loading-logo" src="/brand/ct-logo.svg" alt="commercetools" />
+        <h1 class="loading-title">Coffee Market</h1>
+        <p class="loading-sub">A winter coffee market whose shelves, prices, baskets and orders come live from commercetools.</p>
+        <ol id="loadingSteps" class="steps"></ol>
+        <form id="lockForm" class="lock hidden">
+          <label for="lockInput">Password</label>
+          <div class="lock-row">
+            <input id="lockInput" type="password" autocomplete="current-password" required />
+            <button class="primary" type="submit">Open</button>
+          </div>
+          <p id="lockError" class="error" aria-live="polite"></p>
+        </form>
+        <div class="looks-label">Pick your look</div>
+        <div id="looks" class="looks" role="group" aria-label="Your look"></div>
+        <button id="enter" class="primary" disabled>Loading…</button>
+        <p class="fine">Demo store: placing an order creates a real order in the commercetools project (number <code>MKT-…</code>). No payment is taken.</p>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
