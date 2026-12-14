@@ -2,9 +2,9 @@
 // (server/vercel.ts). Credentials stay on the server; the browser only ever sees the trimmed shapes in
 // shared/types.ts.
 //
-// Access: when MARKET_PASSWORD is set (always on Vercel), every route except /api/login and /api/health
-// needs the session cookie that /api/login sets after the right password. Without it (local development)
-// the API is open, as the server only listens on 127.0.0.1.
+// Access: when MARKET_PASSWORD is set, every route except /api/login and /api/health needs the session
+// cookie that /api/login sets after the right password. Without it the API is open (local development,
+// and the public deployment).
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
