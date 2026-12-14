@@ -1,0 +1,29 @@
+{
+  "name": "coffee-market",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A walkable 3D coffee market whose products, prices, carts and orders come from commercetools.",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node --no-warnings tools/dev.ts",
+    "build": "tsc --noEmit && vite build",
+    "start": "vite build && node --no-warnings server/server.ts",
+    "server": "node --no-warnings server/server.ts",
+    "typecheck": "tsc --noEmit",
+    "cleanup": "node --no-warnings server/cleanup.ts",
+    "shots": "node --no-warnings tools/shots.ts",
+    "build:vercel": "node --no-warnings tools/build-vercel.ts"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  }
+}

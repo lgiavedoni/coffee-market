@@ -1,0 +1,229 @@
+// Keyboard and mouse: WASD to walk (Shift to run), mouse to orbit the camera (pointer lock after a
+// click, or drag when not locked), wheel to zoom. Third-person player movement and an orbit camera that
+// stays out of walls and above the ground.
+import * as THREE from 'three';
+import type { Character } from './character.ts';
+import type { Colliders } from './collision.ts';
+import { angleDelta, clamp, damp } from './util.ts';
+
+export class Input {
+  readonly keys = new Set<string>();
+  private pressedQueue: string[] = [];
+  dx = 0;
+  dy = 0;
+  wheel = 0;
+  locked = false;
+  private dragging = false;
+  /** Off while a panel with form fields is open. */
+  enabled = true;
+  readonly canvas: HTMLCanvasElement;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const typing = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    };
+    window.addEventListener('keydown', (e) => {
+      if (typing(e)) return;
+      // Enter and Space on a focused button press that button; they are not game keys then.
+      const t = e.target as HTMLElement | null;
+      if ((e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') && t && (t.tagName === 'BUTTON' || t.tagName === 'A')) return;
+      if (e.code === 'Tab') e.preventDefault();
+      if (!e.repeat) this.pressedQueue.push(e.code);
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === canvas;
+      document.body.classList.toggle('locked', this.locked);
+    });
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0 || e.button === 2) this.dragging = true;
+    });
+    window.addEventListener('mouseup', () => (this.dragging = false));
+    window.addEventListener('mousemove', (e) => {
+      if (this.locked || this.dragging) {
+        this.dx += e.movementX;
+        this.dy += e.movementY;
+      }
+    });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.wheel += Math.sign(e.deltaY) * Math.min(3, Math.abs(e.deltaY) / 60);
+    }, { passive: false });
+  }
+
+  lock() {
+    if (!this.locked) this.canvas.requestPointerLock?.()?.catch?.(() => {});
+  }
+
+  unlock() {
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  /** Keys pressed since the last call (each press once). */
+  pressed(): string[] {
+    const q = this.pressedQueue;
+    this.pressedQueue = [];
+    return q;
+  }
+
+  down(...codes: string[]) {
+    return this.enabled && codes.some((c) => this.keys.has(c));
+  }
+
+  consumeMouse() {
+    const r = { dx: this.dx, dy: this.dy, wheel: this.wheel };
+    this.dx = this.dy = this.wheel = 0;
+    return r;
+  }
+}
+
+export const WALK = 1.65;
+export const RUN = 4.3;
+
+export class Player {
+  readonly pos = new THREE.Vector3(0, 0, 14);
+  readonly vel = new THREE.Vector3();
+  yaw = Math.PI;
+  turnRate = 0;
+  speed = 0;
+  character: Character;
+  /** Scripted walking for tests and the "walk me to the checkout" button: a point to walk to. */
+  get autoTarget() {
+    return this.auto;
+  }
+  set autoTarget(v: THREE.Vector3 | undefined) {
+    this.auto = v;
+    this.autoStuck = -1; // grace period while accelerating
+  }
+  private auto?: THREE.Vector3;
+  private autoStuck = -1;
+
+  constructor(character: Character) {
+    this.character = character;
+  }
+
+  update(dt: number, input: Input, cameraYaw: number, colliders: Colliders, others: THREE.Vector3[]) {
+    let ix = 0;
+    let iz = 0;
+    if (input.down('KeyW', 'ArrowUp')) iz += 1;
+    if (input.down('KeyS', 'ArrowDown')) iz -= 1;
+    if (input.down('KeyD', 'ArrowRight')) ix += 1;
+    if (input.down('KeyA', 'ArrowLeft')) ix -= 1;
+    const run = input.down('ShiftLeft', 'ShiftRight');
+    // Camera-relative: forward is away from the camera.
+    const fx = -Math.sin(cameraYaw);
+    const fz = -Math.cos(cameraYaw);
+    const rx = Math.cos(cameraYaw);
+    const rz = -Math.sin(cameraYaw);
+    let wx = fx * iz + rx * ix;
+    let wz = fz * iz + rz * ix;
+    let target = run ? RUN : WALK;
+    if (ix || iz) this.autoTarget = undefined;
+    if (this.autoTarget && !(ix || iz)) {
+      wx = this.autoTarget.x - this.pos.x;
+      wz = this.autoTarget.z - this.pos.z;
+      const d = Math.hypot(wx, wz);
+      // Steer around the tree in the middle rather than into it.
+      const tx = this.pos.x;
+      const tz = this.pos.z + 1;
+      const td = Math.hypot(tx, tz);
+      if (td < 4.8 && d > 1) {
+        // Tangent around the tree on the side that leads towards the target, plus a little outward push.
+        const side = Math.sign(-(wx / d) * tz + (wz / d) * tx) || 1;
+        wx = wx / d + (-tz / td) * side * 1.1 + (tx / td) * (td < 3.8 ? 0.6 : 0);
+        wz = wz / d + (tx / td) * side * 1.1 + (tz / td) * (td < 3.8 ? 0.6 : 0);
+      }
+      // Give up if blocked for a while (a stall or a crowd in the way).
+      this.autoStuck = this.speed < 0.25 ? this.autoStuck + dt : 0;
+      if (this.autoStuck > 1.5) this.autoTarget = undefined;
+      if (d < 0.25) this.autoTarget = undefined;
+      target = d < 1 ? WALK * Math.max(0.3, d) : RUN * 0.8;
+    }
+    const len = Math.hypot(wx, wz);
+    if (len > 0) {
+      wx /= len;
+      wz /= len;
+    } else target = 0;
+    const accel = target > this.speed ? 9 : 12;
+    this.vel.x = damp(this.vel.x, wx * target, accel, dt);
+    this.vel.z = damp(this.vel.z, wz * target, accel, dt);
+    const before = this.pos.clone();
+    this.pos.addScaledVector(this.vel, dt);
+    for (const o of others) {
+      const dx = this.pos.x - o.x;
+      const dz = this.pos.z - o.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.6 && d > 1e-4) {
+        this.pos.x = o.x + (dx / d) * 0.6;
+        this.pos.z = o.z + (dz / d) * 0.6;
+      }
+    }
+    colliders.resolve(this.pos, 0.3);
+    const moved = Math.hypot(this.pos.x - before.x, this.pos.z - before.z) / Math.max(dt, 1e-4);
+    this.speed = Math.min(moved, Math.hypot(this.vel.x, this.vel.z) + 0.01);
+    if (this.speed > 0.08 && (len > 0 || this.autoTarget)) {
+      const want = Math.atan2(this.vel.x, this.vel.z);
+      const d = angleDelta(this.yaw, want);
+      const step = d * Math.min(1, dt * 10);
+      this.yaw += step;
+      this.turnRate = step / Math.max(dt, 1e-4);
+    } else this.turnRate = damp(this.turnRate, 0, 8, dt);
+    this.character.root.position.copy(this.pos);
+    this.character.root.rotation.y = this.yaw;
+  }
+
+  forward() {
+    return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+  }
+}
+
+export class CameraRig {
+  yaw = 0;
+  pitch = 0.3;
+  distance = 4.2;
+  private zoom = 4.2;
+  private target = new THREE.Vector3();
+  private actualDist = 4.2;
+  readonly camera: THREE.PerspectiveCamera;
+  private ray = new THREE.Vector3();
+  /** Disable for scripted views (debug hooks / screenshots). */
+  manual = false;
+
+  constructor(camera: THREE.PerspectiveCamera) {
+    this.camera = camera;
+  }
+
+  snap(focus: THREE.Vector3) {
+    this.target.copy(focus).add(new THREE.Vector3(0, 1.5, 0));
+  }
+
+  update(dt: number, input: Input, focus: THREE.Vector3, colliders: Colliders) {
+    if (this.manual) return;
+    const m = input.consumeMouse();
+    if (input.enabled) {
+      this.yaw -= m.dx * 0.0026;
+      this.pitch = clamp(this.pitch + m.dy * 0.0022, -0.25, 1.25);
+      this.zoom = clamp(this.zoom * (1 + m.wheel * 0.12), 1.4, 11);
+    }
+    this.distance = damp(this.distance, this.zoom, 10, dt);
+    const goal = focus.clone().add(new THREE.Vector3(0, 1.52, 0));
+    this.target.x = damp(this.target.x, goal.x, 14, dt);
+    this.target.y = damp(this.target.y, goal.y, 8, dt);
+    this.target.z = damp(this.target.z, goal.z, 14, dt);
+    const cp = Math.cos(this.pitch);
+    this.ray.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp).normalize();
+    // Pull in when something is between the player and the camera; ease back out.
+    const free = colliders.raycast(this.target, this.ray, this.distance + 0.3) - 0.3;
+    const want = Math.max(0.6, Math.min(this.distance, free));
+    this.actualDist = want < this.actualDist ? want : damp(this.actualDist, want, 3, dt);
+    const pos = this.target.clone().addScaledVector(this.ray, this.actualDist);
+    pos.y = Math.max(0.3, pos.y);
+    this.camera.position.copy(pos);
+    this.camera.lookAt(this.target.x, this.target.y - 0.05 + Math.max(0, -this.pitch) * 0.6, this.target.z);
+  }
+}

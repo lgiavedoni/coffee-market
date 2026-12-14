@@ -1,0 +1,634 @@
+// Coffee Market: load the catalog from commercetools, build a stall per category, and let the player
+// walk the plaza, pick coffee into a commercetools cart and pay at the checkout stall.
+import * as THREE from 'three';
+import type { Catalog, CatalogCategory, Country } from '../shared/types.ts';
+import { Sound } from './audio.ts';
+import { Character } from './character.ts';
+import { Colliders } from './collision.ts';
+import { CameraRig, Input, Player } from './controls.ts';
+import { Crowd } from './npcs.ts';
+import { PLAYER_LOOKS, figureSvg } from './looks.ts';
+import { Renderer } from './render.ts';
+import { buildStall, relabel, type Slot, type Stall } from './stall.ts';
+import { Store } from './store.ts';
+import { ApiError, api } from './api.ts';
+import { UI } from './ui.ts';
+import { formatMoney } from './util.ts';
+import { buildWorld } from './world.ts';
+import { HOUSE_BRAND_CATEGORY_KEY, loadBrand } from './brand.ts';
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+
+// ---- loading screen --------------------------------------------------------------------------------
+const steps = $('#loadingSteps');
+function step(text: string, state: 'done' | 'err' | '' = '') {
+  const li = document.createElement('li');
+  li.textContent = text;
+  li.className = state;
+  steps.append(li);
+  return (t?: string, s: 'done' | 'err' | '' = 'done') => {
+    if (t) li.textContent = t;
+    li.className = s;
+  };
+}
+
+// ---- stall layout -------------------------------------------------------------------------------------
+/** Stall positions around the tree, biggest category first; the checkout always sits south-west. */
+const SLOTS: { x: number; z: number }[] = [
+  { x: 0, z: -12.6 },
+  { x: -14.2, z: -3.5 },
+  { x: 14.2, z: -3.5 },
+  { x: 10.2, z: 9.2 },
+  { x: -14.2, z: -13.5 },
+  { x: 14.2, z: -13.5 },
+];
+const CHECKOUT = { x: -10.2, z: 9.2 };
+const CENTER = new THREE.Vector3(0, 0, -1);
+const yawToCenter = (x: number, z: number) => {
+  const a = Math.atan2(CENTER.x - x, CENTER.z - z);
+  return Math.round(a / (Math.PI / 4)) * (Math.PI / 4);
+};
+
+function subtitle(cat: CatalogCategory, catalog: Catalog) {
+  const prices = catalog.products
+    .filter((p) => p.categoryId === cat.id)
+    .map((p) => p.variants[0].discounted ?? p.variants[0].price)
+    .filter((p): p is NonNullable<typeof p> => !!p);
+  const min = prices.sort((a, b) => a.centAmount - b.centAmount)[0];
+  const de = catalog.market.locale === 'de-DE';
+  return `${cat.count} ${de ? 'Sorten' : cat.count === 1 ? 'coffee' : 'coffees'} · ${de ? 'ab' : 'from'} ${formatMoney(min, catalog.market.locale)}`;
+}
+
+/** Show the password field on the start card and resolve once the server accepted the password. */
+function unlock(): Promise<void> {
+  const form = $<HTMLFormElement>('#lockForm');
+  const input = $<HTMLInputElement>('#lockInput');
+  const error = $('#lockError');
+  form.classList.remove('hidden');
+  input.focus();
+  return new Promise((resolve) => {
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      error.textContent = '';
+      try {
+        await api.login(input.value);
+        form.classList.add('hidden');
+        resolve();
+      } catch (err) {
+        error.textContent = err instanceof Error ? err.message : String(err);
+        input.select();
+      }
+    };
+  });
+}
+
+async function boot() {
+  const canvas = $<HTMLCanvasElement>('#scene');
+  const store = new Store();
+  const country = (localStorage.getItem('coffee-market.country') as Country | null) ?? 'US';
+
+  const s1 = step('Reading products, categories and prices from commercetools…');
+  let catalog: Catalog;
+  for (;;) {
+    try {
+      catalog = await store.loadCatalog(country === 'DE' ? 'DE' : 'US');
+      s1(`${catalog.project}: ${catalog.products.length} coffees in ${catalog.categories.length} categories, prices for ${catalog.market.currency}/${catalog.market.country}`);
+      break;
+    } catch (e) {
+      // The deployed market is behind a password: ask for it, then try again.
+      if (e instanceof ApiError && e.status === 401) {
+        s1('This market is private: enter the password to open it', '');
+        await unlock();
+        s1('Reading products, categories and prices from commercetools…', '');
+        continue;
+      }
+      s1(`Could not load the catalog: ${e instanceof Error ? e.message : e}`, 'err');
+      $('#enter').textContent = 'Retry';
+      $<HTMLButtonElement>('#enter').disabled = false;
+      $('#enter').onclick = () => location.reload();
+      return;
+    }
+  }
+  const s2 = step('Checking for a basket from an earlier visit…');
+  try {
+    await store.restoreCart();
+    s2(store.cart?.itemCount ? `Basket restored: ${store.cart.itemCount} items, ${formatMoney(store.cart.total, store.market.locale)}` : 'No open basket: a new commercetools cart starts with your first coffee');
+  } catch {
+    s2('Basket could not be restored; starting fresh', 'done');
+  }
+  const s3 = step('Building the market: stalls, labels and price tags…');
+  await loadBrand().catch(() => undefined);
+  await nextFrame();
+
+  // ---- scene ----------------------------------------------------------------------------------------
+  const glRenderer = Renderer.create(canvas);
+  const colliders = new Colliders();
+  const world = buildWorld(glRenderer, colliders);
+  const scene = world.scene;
+  const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.05, 900);
+  const renderer = new Renderer(canvas, scene, camera, glRenderer);
+
+  const stalls: Stall[] = [];
+  const slots: Slot[] = [];
+  // One stall per category, biggest first. With more categories than places, the smallest ones share
+  // the last stall rather than being built on top of another.
+  const byCategory = [...catalog.categories].sort((a, b) => b.count - a.count);
+  const groups: CatalogCategory[][] = byCategory.length <= SLOTS.length
+    ? byCategory.map((c) => [c])
+    : [...byCategory.slice(0, SLOTS.length - 1).map((c) => [c]), byCategory.slice(SLOTS.length - 1)];
+  groups.forEach((group, i) => {
+    const cat: CatalogCategory = group.length === 1 ? group[0] : { ...group[0], name: group.map((g) => g.name).join(' · '), count: group.reduce((n, g) => n + g.count, 0) };
+    const ids = new Set(group.map((g) => g.id));
+    const pos = SLOTS[i];
+    const stall = buildStall({
+      kind: 'shop',
+      title: cat.name,
+      subtitle: subtitle(cat, catalog),
+      categoryId: cat.id,
+      products: catalog.products.filter((p) => ids.has(p.categoryId)),
+      market: catalog.market,
+      styleIndex: catalog.categories.indexOf(cat),
+      brand: cat.key === HOUSE_BRAND_CATEGORY_KEY,
+    });
+    const yaw = yawToCenter(pos.x, pos.z);
+    stall.group.position.set(pos.x, 0, pos.z);
+    stall.group.rotation.y = yaw;
+    scene.add(stall.group);
+    colliders.box(pos.x, pos.z, stall.width + 0.2, stall.depth + 0.25, yaw, 3.6);
+    stalls.push(stall);
+  });
+  const checkout = buildStall({
+    kind: 'checkout',
+    title: catalog.market.locale === 'de-DE' ? 'Kasse' : 'Checkout',
+    subtitle: catalog.market.locale === 'de-DE' ? 'Hier bezahlen' : 'Pay here',
+    products: [],
+    market: catalog.market,
+    styleIndex: 0,
+    width: 4.6,
+    awning: ['#8c1d18', '#efe6d2'],
+  });
+  const cy = yawToCenter(CHECKOUT.x, CHECKOUT.z);
+  checkout.group.position.set(CHECKOUT.x, 0, CHECKOUT.z);
+  checkout.group.rotation.y = cy;
+  scene.add(checkout.group);
+  colliders.box(CHECKOUT.x, CHECKOUT.z, checkout.width + 0.2, checkout.depth + 0.25, cy, 3.6);
+  stalls.push(checkout);
+  scene.updateMatrixWorld(true);
+  for (const st of stalls)
+    for (const sl of st.slots) {
+      sl.hero.getWorldPosition(sl.anchor);
+      slots.push(sl);
+    }
+  const registerPos = checkout.register!.getWorldPosition(new THREE.Vector3());
+  const checkoutFront = checkout.browseSpot.getWorldPosition(new THREE.Vector3());
+
+  // ---- people ---------------------------------------------------------------------------------------
+  const crowd = new Crowd();
+  scene.add(crowd.group);
+  // Staff by role: barista at the wooden stalls, crew at the Roastery, cashier at the till.
+  stalls.forEach((st, i) => crowd.addVendor(st.categoryId ?? 'checkout', st.vendorSpot, st.kind === 'checkout' ? 'cashier' : st.brand ? 'roastery' : 'barista', 31 + i * 7));
+  for (const st of stalls) {
+    const counter = st.group.localToWorld(new THREE.Vector3(0, 1.1, st.depth / 2 - 0.3));
+    const front = st.browseSpot.getWorldPosition(new THREE.Vector3());
+    for (const off of [-1, 1]) crowd.addSpot(st.group.localToWorld(new THREE.Vector3(off * st.width * 0.25, 0, st.depth / 2 + 1.0)), counter);
+    crowd.addSpot(front, counter);
+  }
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2;
+    const p = new THREE.Vector3(Math.cos(a) * 4.2, 0, -1 + Math.sin(a) * 4.2);
+    crowd.addSpot(p, new THREE.Vector3(0, 3, -1));
+  }
+  world.restSpots.forEach((p, i) => i % 2 === 0 && crowd.addSpot(p, p.clone().add(new THREE.Vector3(-0.65, 1.1, 0))));
+  crowd.addSipper(world.restSpots[1], world.restSpots[1].clone().add(new THREE.Vector3(0.65, 0, 0)), 801);
+  crowd.addSipper(world.restSpots[6], world.restSpots[6].clone().add(new THREE.Vector3(0.65, 0, 0)), 802);
+  crowd.populate(colliders);
+
+  // You: one of the three looks offered on the start screen (remembered between visits).
+  const savedLook = PLAYER_LOOKS.findIndex((l) => l.id === localStorage.getItem('coffee-market.look'));
+  let lookIndex = savedLook >= 0 ? savedLook : 0;
+  const sound = new Sound();
+  const dress = (i: number) => {
+    const c = new Character({ ...PLAYER_LOOKS[i].outfit, basket: true });
+    c.onStep = (side, k) => sound.step(k * 0.9, side ? 0.12 : -0.12);
+    return c;
+  };
+  let me = dress(lookIndex);
+  scene.add(me.root);
+  const player = new Player(me);
+  const input = new Input(canvas);
+  const rig = new CameraRig(camera);
+  rig.snap(player.pos);
+
+  s3(`Market built: ${stalls.length - 1} stalls, ${slots.length} coffees on the counters`);
+
+  // ---- basket visuals follow the commercetools cart ---------------------------------------------------
+  const slotByProduct = new Map(slots.map((s) => [s.product.id, s]));
+  let pendingFly = 0;
+  const syncBasket = () => {
+    if (pendingFly > 0) return;
+    const want: THREE.Material[][] = [];
+    for (const l of store.cart?.lines ?? []) {
+      const s = slotByProduct.get(l.productId);
+      for (let q = 0; q < l.quantity && want.length < 10; q++) want.push(s ? s.frontMaterials : slots[0].frontMaterials);
+    }
+    if (want.length === me.basketCount) return;
+    me.clearBasket();
+    for (const m of want) me.addToBasket(m);
+  };
+  store.addEventListener('cart', syncBasket);
+  syncBasket();
+
+  const flyers: { mesh: THREE.Mesh; from: THREE.Vector3; t: number; materials: THREE.Material[] }[] = [];
+
+  // ---- UI -----------------------------------------------------------------------------------------------
+  let switching = false;
+  let relock = false;
+  const ui = new UI(store, {
+    onPanel(kind) {
+      // The product card keeps mouse-look (E adds, 1/2 pick a size; Esc frees the mouse). Basket and
+      // checkout need the mouse; when they close, mouse-look comes back if it was on before.
+      if (kind && kind !== 'product') {
+        if (input.locked) relock = true;
+        input.unlock();
+      } else if (!kind && relock) {
+        relock = false;
+        input.lock();
+      }
+    },
+    onAdded(product, _sku, qty) {
+      sound.pop();
+      const slot = slotByProduct.get(product.id);
+      if (!slot) return;
+      crowd.wave(slot.stall.categoryId ?? '');
+      for (let i = 0; i < Math.min(qty, 3); i++) {
+        const mesh = new THREE.Mesh(slot.hero.geometry, slot.frontMaterials);
+        mesh.castShadow = true;
+        scene.add(mesh);
+        pendingFly++;
+        flyers.push({ mesh, from: slot.anchor.clone(), t: -i * 0.15, materials: slot.frontMaterials });
+      }
+    },
+    onOrdered() {
+      sound.chime();
+      crowd.wave('checkout');
+      me.clearBasket();
+    },
+    onError() {
+      sound.error();
+    },
+    async onMarket(c) {
+      if (switching || c === store.market.country) return;
+      switching = true;
+      ui.close();
+      ui.cancelSync();
+      try {
+        const next = await store.loadCatalog(c);
+        applyCatalog(next);
+        await store.restoreCart();
+        localStorage.setItem('coffee-market.country', c);
+        ui.toast(`Market switched to <b>${next.market.label}</b>: names and prices from commercetools for ${next.market.locale}.`);
+      } catch (e) {
+        ui.toast(`Could not switch market: ${e instanceof Error ? e.message : e}`, true);
+      } finally {
+        switching = false;
+      }
+    },
+    onWayToCheckout() {
+      player.autoTarget = checkoutFront.clone();
+    },
+  });
+  ui.renderTop();
+
+  /** Relabel bags, tags and signs from a (re)loaded catalog. */
+  const applyCatalog = (next: Catalog) => {
+    const products = new Map(next.products.map((p) => [p.id, p]));
+    for (const s of slots) {
+      const p = products.get(s.product.id);
+      for (const b of s.bags) b.visible = !!p;
+      s.tag.visible = !!p;
+      if (p && JSON.stringify(p) !== JSON.stringify(s.product)) relabel(s, p, next.market);
+    }
+    for (const st of stalls) {
+      const cat = next.categories.find((c) => c.id === st.categoryId);
+      if (cat) {
+        st.title = cat.name;
+        st.sign.redraw(cat.name, subtitle(cat, next));
+      }
+      else if (st.kind === 'checkout') st.sign.redraw(next.market.locale === 'de-DE' ? 'Kasse' : 'Checkout', next.market.locale === 'de-DE' ? 'Hier bezahlen' : 'Pay here');
+    }
+    slotByProduct.clear();
+    for (const s of slots) slotByProduct.set(s.product.id, s);
+  };
+  // Prices are live: re-read the catalog now and then and update any tag that changed.
+  setInterval(async () => {
+    if (switching || document.hidden) return;
+    try {
+      const before = JSON.stringify(store.catalog?.products);
+      const country = store.market.country;
+      const next = await store.loadCatalog(country, true);
+      // A market switch while this was in flight wins: drop the old market's prices.
+      if (switching || next.market.country !== store.market.country || next.market.country !== country) return;
+      if (JSON.stringify(next.products) !== before) {
+        applyCatalog(next);
+        ui.toast('Prices updated from commercetools.');
+      }
+    } catch {
+      /* keep the last catalog */
+    }
+  }, 45_000);
+
+  // ---- focus: which bag (or the till) the player is facing --------------------------------------------
+  type Focus = { kind: 'slot'; slot: Slot } | { kind: 'till' };
+  let focus: Focus | undefined;
+  let hover: Slot | undefined;
+  const raycaster = new THREE.Raycaster();
+  const mouse = new THREE.Vector2();
+  const bagMeshes = slots.flatMap((s) => s.bags.map((b) => [b, s] as const));
+  let downAt: [number, number] | undefined;
+  canvas.addEventListener('mousedown', (e) => (downAt = [e.clientX, e.clientY]));
+  canvas.addEventListener('mousemove', (e) => {
+    if (input.locked) return;
+    mouse.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(mouse, camera);
+    // Only bags on the counter in front of you: hidden ones (not sold in this market) and far ones
+    // (their card would close again at once) can't be picked.
+    const pickable = bagMeshes.filter(([b, s]) => b.visible && s.anchor.distanceTo(player.pos) < 3.2);
+    const hits = raycaster.intersectObjects(pickable.map(([b]) => b), false);
+    const hit = hits[0] ? pickable.find(([b]) => b === hits[0].object)?.[1] : undefined;
+    hover = hit;
+    canvas.style.cursor = hit ? 'pointer' : '';
+  });
+  canvas.addEventListener('click', (e) => {
+    sound.start();
+    const moved = downAt ? Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) : 0;
+    if (moved > 5) return;
+    if (hover && !input.locked) {
+      openProduct(hover);
+      return;
+    }
+    if (!ui.kind) input.lock();
+  });
+
+  const openProduct = (slot: Slot) => {
+    ui.showProduct(slot.product, slot.stall.brand ? `commercetools Roastery · ${slot.stall.title}` : `${slot.stall.title} stall`);
+  };
+
+  const computeFocus = (): Focus | undefined => {
+    const f = player.forward();
+    let best: Focus | undefined;
+    let bestScore = Infinity;
+    for (const s of slots) {
+      if (!s.hero.visible) continue;
+      const dx = s.anchor.x - player.pos.x;
+      const dz = s.anchor.z - player.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1.9) continue;
+      const dot = (dx * f.x + dz * f.z) / d;
+      if (dot < 0.15) continue;
+      const score = d * (1.7 - dot);
+      if (score < bestScore) {
+        bestScore = score;
+        best = { kind: 'slot', slot: s };
+      }
+    }
+    const tdx = registerPos.x - player.pos.x;
+    const tdz = registerPos.z - player.pos.z;
+    const td = Math.hypot(tdx, tdz);
+    if (td < 2.6 && (tdx * f.x + tdz * f.z) / td > 0.1) {
+      const score = td * 0.8;
+      if (score < bestScore) best = { kind: 'till' };
+    }
+    return best;
+  };
+
+  let highlighted: Slot | undefined;
+  const highlight = (s: Slot | undefined, t: number) => {
+    if (highlighted && highlighted !== s) {
+      (highlighted.frontMaterials[1] as THREE.MeshStandardMaterial).emissiveIntensity = 0;
+      if (highlighted.bigMaterials) (highlighted.bigMaterials[1] as THREE.MeshStandardMaterial).emissiveIntensity = 0;
+    }
+    highlighted = s;
+    if (s) {
+      const k = 0.16 + 0.08 * Math.sin(t * 5);
+      (s.frontMaterials[1] as THREE.MeshStandardMaterial).emissiveIntensity = k;
+      if (s.bigMaterials) (s.bigMaterials[1] as THREE.MeshStandardMaterial).emissiveIntensity = k;
+    }
+  };
+
+  const interact = () => {
+    sound.start();
+    // The checkout and its confirmation take keys for their own buttons and fields.
+    if (ui.kind === 'checkout' || ui.kind === 'order') return;
+    if (ui.kind === 'product' && ui.productOpen && !(focus?.kind === 'slot' && focus.slot.product.id !== ui.productOpen.id)) {
+      void ui.addOpenProduct();
+      return;
+    }
+    if (focus?.kind === 'slot') openProduct(focus.slot);
+    else if (focus?.kind === 'till') void ui.showCheckout();
+    else if (crowd.runnerNear(player.pos, 2.6)) ui.toast('<b>“Cold brew, obviously.”</b> <span class="muted">· the winter runner</span>');
+  };
+
+  // ---- loop ---------------------------------------------------------------------------------------------
+  const clock = new THREE.Clock();
+  let elapsed = 0;
+  let fps = 60;
+  const project = (v: THREE.Vector3) => {
+    const p = v.clone().project(camera);
+    return { x: (p.x * 0.5 + 0.5) * window.innerWidth, y: (-p.y * 0.5 + 0.5) * window.innerHeight, behind: p.z > 1 };
+  };
+
+  const frame = () => {
+    const dt = Math.min(0.05, clock.getDelta());
+    elapsed += dt;
+    fps = fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
+
+    for (const code of input.pressed()) {
+      if (ui.isTyping()) continue;
+      if (code === 'KeyE' || code === 'Enter') interact();
+      else if (code === 'Tab') ui.kind === 'basket' ? ui.close() : ui.showBasket();
+      else if (code === 'Escape') ui.close();
+      else if (code === 'KeyM') sound.setMuted(!sound.muted);
+      else if ((code === 'Digit1' || code === 'Digit2') && ui.kind === 'product') ui.selectVariant(code === 'Digit1' ? 0 : 1);
+    }
+
+    player.update(dt, input, rig.yaw, colliders, crowd.positions());
+    focus = computeFocus();
+    me.update(dt, player.speed, player.turnRate, focus?.kind === 'slot' ? focus.slot.anchor : focus?.kind === 'till' ? registerPos : undefined);
+    crowd.update(dt, player.pos, colliders);
+    rig.update(dt, input, player.pos, colliders);
+    world.update(dt, camera);
+    sound.update(dt);
+
+    // Walking along a counter with a product open: the card follows the bag in front of you.
+    if (ui.kind === 'product' && ui.productOpen && player.speed > 0.2 && focus?.kind === 'slot' && focus.slot.product.id !== ui.productOpen.id)
+      openProduct(focus.slot);
+    // Close the panel when walking away from what it is about.
+    if (ui.kind === 'product' && ui.productOpen) {
+      const s = slotByProduct.get(ui.productOpen.id);
+      if (s && s.anchor.distanceTo(player.pos) > 3.4) ui.close();
+    }
+    if ((ui.kind === 'checkout' || ui.kind === 'order') && registerPos.distanceTo(player.pos) > 5 && !ui.isTyping()) ui.close();
+
+    // Bags flying into the basket.
+    for (let i = flyers.length - 1; i >= 0; i--) {
+      const f = flyers[i];
+      f.t += dt / 0.55;
+      const t = Math.max(0, f.t);
+      const to = me.basket ? me.basket.getWorldPosition(new THREE.Vector3()) : player.pos.clone().setY(1);
+      const p = f.from.clone().lerp(to, t);
+      p.y += Math.sin(Math.PI * t) * 0.6;
+      f.mesh.position.copy(p);
+      f.mesh.rotation.set(t * 4, t * 6, 0);
+      f.mesh.scale.setScalar(1 - 0.5 * t);
+      if (f.t >= 1) {
+        scene.remove(f.mesh);
+        flyers.splice(i, 1);
+        pendingFly--;
+        if (pendingFly === 0) syncBasket();
+      }
+    }
+
+    const focusSlot = hover && !input.locked ? hover : focus?.kind === 'slot' ? focus.slot : undefined;
+    highlight(focusSlot, elapsed);
+    // Prompt above the focused bag or the till.
+    if (!ui.kind || ui.kind === 'basket') {
+      if (focusSlot) {
+        const v = focusSlot.product.variants[0];
+        const at = project(focusSlot.anchor.clone().add(new THREE.Vector3(0, 0.48, 0)));
+        ui.setPrompt(at.behind ? null : at.x, at.y, focusSlot.product.name, `${v.size} · ${formatMoney(v.discounted ?? v.price, store.market.locale)}${focusSlot.product.variants.length > 1 ? ` · ${focusSlot.product.variants.length} sizes` : ''}`);
+      } else if (focus?.kind === 'till') {
+        const at = project(registerPos.clone().add(new THREE.Vector3(0, 0.6, 0)));
+        const c = store.cart;
+        ui.setPrompt(at.behind ? null : at.x, at.y, c?.itemCount ? 'Pay at the till' : 'Checkout', c?.itemCount ? `${c.itemCount} items · ${formatMoney(c.total, store.market.locale)}` : 'Your basket is empty');
+      } else ui.setPrompt(null);
+    } else ui.setPrompt(null);
+    // "Pay here" marker over the checkout stall while the basket has something in it.
+    if (store.cart?.itemCount && ui.kind !== 'checkout' && ui.kind !== 'order' && focus?.kind !== 'till') {
+      const at = project(registerPos.clone().add(new THREE.Vector3(0, 2.3, 0)));
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const off = at.behind || at.x < 0 || at.x > w || at.y < 0;
+      if (off) {
+        // Off screen: pin to the side the stall is on (relative to the camera), halfway down.
+        const toStall = registerPos.clone().sub(camera.position);
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+        ui.setMarker(toStall.dot(right) > 0 ? w - 70 : 70, h * 0.5, true);
+      } else ui.setMarker(at.x, Math.min(h - 80, Math.max(140, at.y)), false);
+    } else ui.setMarker(null);
+
+    renderer.render(dt);
+    requestAnimationFrame(frame);
+  };
+
+  // ---- debug / test hooks (used by tools/shots.ts) -------------------------------------------------------
+  const keyTimers = new Map<string, number>();
+  Object.assign(window, {
+    __market: {
+      ready: true,
+      state: () => ({
+        pos: player.pos.toArray().map((v) => +v.toFixed(2)),
+        yaw: +player.yaw.toFixed(2),
+        focus: focus?.kind === 'slot' ? focus.slot.product.name : focus?.kind,
+        panel: ui.kind,
+        cart: store.cart && { id: store.cart.id, items: store.cart.itemCount, total: store.cart.total, codes: store.cart.discountCodes },
+        lastOrder: store.lastOrder?.orderNumber,
+        market: store.market.country,
+        fps: Math.round(fps),
+        quality: renderer.quality,
+        drawCalls: glRenderer.info.render.calls,
+        triangles: glRenderer.info.render.triangles,
+      }),
+      teleport(x: number, z: number, yaw = player.yaw) {
+        player.pos.set(x, 0, z);
+        player.vel.set(0, 0, 0);
+        player.yaw = yaw;
+        colliders.resolve(player.pos, 0.3);
+        rig.snap(player.pos);
+      },
+      view(yaw: number, pitch: number, dist: number) {
+        rig.manual = false;
+        rig.yaw = yaw;
+        rig.pitch = pitch;
+        (rig as unknown as { zoom: number }).zoom = dist;
+        rig.distance = dist;
+      },
+      freeCam(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {
+        rig.manual = true;
+        camera.position.set(px, py, pz);
+        camera.lookAt(tx, ty, tz);
+      },
+      hold(code: string, ms: number) {
+        input.keys.add(code);
+        clearTimeout(keyTimers.get(code));
+        keyTimers.set(code, window.setTimeout(() => input.keys.delete(code), ms));
+      },
+      press(code: string) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+      },
+      walkTo(x: number, z: number) {
+        player.autoTarget = new THREE.Vector3(x, 0, z);
+      },
+      slots: () => slots.map((s) => ({ name: s.product.name, stall: s.stall.title, x: +s.anchor.x.toFixed(2), z: +s.anchor.z.toFixed(2) })),
+      stalls: () => stalls.map((s) => ({ title: s.title, front: s.browseSpot.getWorldPosition(new THREE.Vector3()).toArray().map((v) => +v.toFixed(2)) })),
+      shot(on: boolean) {
+        document.body.classList.toggle('shot', on);
+      },
+      quality: (q: 'high' | 'medium' | 'low') => renderer.setQuality(q),
+      ui,
+      store,
+      crowd,
+      scene,
+      camera,
+      gl: glRenderer,
+      renderer,
+      THREE,
+    },
+  });
+
+  // ---- enter ----------------------------------------------------------------------------------------------
+  await nextFrame();
+  renderer.render(0.016); // compile shaders behind the loading card
+  // Look picker: three tiles drawn from the outfits; picking one re-dresses your character.
+  const looksEl = $('#looks');
+  const renderLooks = () => {
+    looksEl.innerHTML = PLAYER_LOOKS.map(
+      (l, i) => `<button class="look${i === lookIndex ? ' on' : ''}" data-i="${i}" aria-pressed="${i === lookIndex}">${figureSvg(l.outfit, l.name)}<span>${l.name}</span></button>`
+    ).join('');
+    for (const b of looksEl.querySelectorAll<HTMLButtonElement>('button'))
+      b.addEventListener('click', () => {
+        const i = Number(b.dataset.i);
+        if (i === lookIndex) return;
+        lookIndex = i;
+        localStorage.setItem('coffee-market.look', PLAYER_LOOKS[i].id);
+        scene.remove(me.root);
+        me = dress(i);
+        scene.add(me.root);
+        player.character = me;
+        me.root.position.copy(player.pos);
+        me.root.rotation.y = player.yaw;
+        syncBasket();
+        renderLooks();
+      });
+  };
+  renderLooks();
+  const enter = $<HTMLButtonElement>('#enter');
+  enter.disabled = false;
+  enter.textContent = 'Enter the commercetools market';
+  enter.focus();
+  enter.onclick = () => {
+    sound.start();
+    $('#loading').classList.add('gone');
+    setTimeout(() => $('#loading').remove(), 700);
+    input.lock();
+  };
+  if (new URLSearchParams(location.search).has('autostart')) enter.onclick = () => $('#loading').remove();
+  if (new URLSearchParams(location.search).has('autostart')) $('#loading').remove();
+  requestAnimationFrame(frame);
+}
+
+boot().catch((e) => {
+  console.error(e);
+  step(`Something went wrong: ${e instanceof Error ? e.message : e}`, 'err');
+});
