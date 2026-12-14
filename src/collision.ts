@@ -98,11 +98,16 @@ export class Colliders {
     return hit;
   }
 
-  /** Distance along a ray (unit `dir`) to the first camera-blocking collider, or `max`. */
-  raycast(o: THREE.Vector3, dir: THREE.Vector3, max: number): number {
+  /**
+   * Distance along a ray (unit `dir`) to the first camera-blocking collider, or `max`. `which` picks
+   * solid colliders, the camera-only (soft) ones, or both.
+   */
+  raycast(o: THREE.Vector3, dir: THREE.Vector3, max: number, which: 'all' | 'solid' | 'soft' = 'all'): number {
     let best = max;
     for (const k of this.list) {
       if (!k.camera) continue;
+      const solid = k.kind === 'circle' || k.solid;
+      if ((which === 'solid' && !solid) || (which === 'soft' && solid)) continue;
       if (k.kind === 'box') {
         const rx = o.x - k.x;
         const rz = o.z - k.z;

@@ -535,10 +535,12 @@ async function boot() {
         minimap.visited.add(ws.info.id);
       }
     }
+    // Full strength near the door or inside, off by 9 m: the hand-over between two stores happens dark.
+    const fade = nearest ? Math.min(1, Math.max(0, 1 - (Math.max(0, nearestD) - 5) / 4)) : 0;
     if (nearest)
       storeLights.forEach((l, i) => {
         l.position.copy(nearest!.lights[i]);
-        l.intensity = nearest!.info.light ?? 11;
+        l.intensity = (nearest!.info.light ?? 11) * fade;
       });
     if (roasteryFront && Math.hypot(roasteryFront.x - player.pos.x, roasteryFront.z - player.pos.z) < 2.5) passport.stamp('roastery');
   };

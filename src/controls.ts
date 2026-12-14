@@ -197,6 +197,7 @@ export class CameraRig {
   pitch = 0.3;
   distance = 4.2;
   private zoom = 4.2;
+  private softDist = 4.2;
   private target = new THREE.Vector3();
   private actualDist = 4.2;
   readonly camera: THREE.PerspectiveCamera;
@@ -236,9 +237,12 @@ export class CameraRig {
     this.target.z = damp(this.target.z, goal.z, 14, dt);
     const cp = Math.cos(this.pitch);
     this.ray.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp).normalize();
-    // Pull in when something is between the player and the camera; ease back out.
-    const free = colliders.raycast(this.target, this.ray, this.distance + 0.3) - 0.3;
-    const want = Math.max(0.6, Math.min(this.distance, free));
+    // Pull in when something is between the player and the camera; ease back out. A doorway (a soft,
+    // camera-only blocker) is an opening, so the camera may glide through it instead of jumping.
+    const free = colliders.raycast(this.target, this.ray, this.distance + 0.3, 'solid') - 0.3;
+    const soft = colliders.raycast(this.target, this.ray, this.distance + 0.3, 'soft') - 0.3;
+    this.softDist = damp(this.softDist, soft, 6, dt);
+    const want = Math.max(0.6, Math.min(this.distance, free, this.softDist));
     this.actualDist = want < this.actualDist ? want : damp(this.actualDist, want, 3, dt);
     const pos = this.target.clone().addScaledVector(this.ray, this.actualDist);
     pos.y = Math.max(0.3, Math.min(pos.y, colliders.ceilingAt(pos.x, pos.z), colliders.ceilingAt(this.target.x, this.target.z)));
