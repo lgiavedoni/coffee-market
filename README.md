@@ -16,14 +16,14 @@ Needs Node ≥ 22.18. Other scripts: `npm run build` · `npm start` (build, then
 | Variable | What |
 |---|---|
 | `CTP_PROJECT_KEY`, `CTP_CLIENT_ID`, `CTP_CLIENT_SECRET`, `CTP_AUTH_URL`, `CTP_API_URL` | The commercetools API client. `CTP_SCOPES` is optional (the client's own scopes are used without it). |
-| `MARKET_PASSWORD` | When set, the API only answers after this password was entered on the start screen (session cookie, 7 days). Always set on Vercel. |
+| `MARKET_PASSWORD` | Optional. When set, the API only answers after this password was entered on the start screen (session cookie, 7 days). Not set on the public deployment. |
 | `MARKET_SECRET` | Signs the session cookie (any long random string). |
 
 The API client needs only these scopes: `view_published_products`, `view_categories`, `view_project_settings`, `view_shipping_methods`, `view_cart_discounts`, `view_discount_codes` and `manage_orders` (carts and orders). Locally the variables can sit in `.env` here, or in the parent folder's `.env` when the market is checked out inside the promo-prediction repo.
 
 ## Deploying to Vercel
 
-`vercel.json` runs `npm run build:vercel`, which writes the [Build Output API](https://vercel.com/docs/build-output-api) layout: the game as static files and the whole API (`server/vercel.ts` → `server/api.ts`) as one Node function at `/api/*`. Set the variables above in the Vercel project (Production), then `vercel deploy --prod`. The page itself loads for anyone with the link; nothing from commercetools (catalog, prices, baskets, orders) is served without the password. Orders placed there are real orders in the project (`MKT-…`), so keep the password to the people who should place them.
+`vercel.json` runs `npm run build:vercel`, which writes the [Build Output API](https://vercel.com/docs/build-output-api) layout: the game as static files and the whole API (`server/vercel.ts` → `server/api.ts`) as one Node function at `/api/*`. Set the variables above in the Vercel project (Production); pushes to `main` deploy to https://coffee-market-ct.vercel.app. The deployment is open (no `MARKET_PASSWORD`): anyone with the link can shop, and orders placed there are real orders in the project (`MKT-…`). Use an API client with only the scopes above, and set `MARKET_PASSWORD` again to close it.
 
 ## Controls
 
