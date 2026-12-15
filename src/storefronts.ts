@@ -251,7 +251,7 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
     plinth(w / 2 - 1.6, -depth * 0.35, 0.95);
     show('bo-portable-speaker', w / 2 - 1.6, 0.95, -depth * 0.35, -0.4, { anchorY: 0.12 });
     place(group, new THREE.PlaneGeometry(3.6, 2.4), new THREE.MeshStandardMaterial({ color: 0x8a7a66, roughness: 1 }), [0, 0.02, -depth * 0.72], [-Math.PI / 2, 0, 0], false);
-    show('bo-floor-speaker', -0.9, 0.02, -depth * 0.72, 0, { anchorY: 0.6, ring: 0.5 });
+    show('bo-floor-speaker', -0.9, 0.02, -depth * 0.72, 0, { reach: 2.4, anchorY: 0.6, ring: 0.5 });
     const pair = buildProductModel('bo-floor-speaker');
     pair.position.set(0.9, 0.02, -depth * 0.72);
     group.add(pair);
@@ -276,7 +276,7 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
     doors: { left, right, center: new THREE.Vector3(0, 0, 0), width: door },
     lights: [new THREE.Vector3(0, H - 0.4, -depth * 0.3), new THREE.Vector3(0, H - 0.4, -depth * 0.72)],
     spinner,
-    clerk: { bmw: new THREE.Vector3(3.6, 0, -4.4), lululemon: new THREE.Vector3(1.9, 0, -3.5), sephora: new THREE.Vector3(0, 0, -6.4), 'bang-olufsen': new THREE.Vector3(0, 0, -4.6) }[info.id],
+    clerk: { bmw: new THREE.Vector3(3.6, 0, -4.4), lululemon: new THREE.Vector3(1.9, 0, -3.5), sephora: new THREE.Vector3(0, 0, -6.4), 'bang-olufsen': new THREE.Vector3(2.4, 0, -5.2) }[info.id],
     width: w,
     depth,
   };
