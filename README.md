@@ -38,7 +38,19 @@ The API client needs only these scopes: `view_published_products`, `view_categor
 | P | market passport |
 | M | sound on/off |
 
-You can also hover over a bag and click it. With a card open, walking along the counter switches the card to the bag in front of you.
+On a phone or tablet:
+
+| Touch | Action |
+|---|---|
+| Left half: push the stick | walk; further is faster, and holding it at the rim runs. The stick appears under your thumb. Pushing sideways also brings the camera round, so one thumb is enough |
+| Right half: drag | look around, also while walking |
+| Round button, or the label over a product | what E does: **Look** at a product, **Pay** at the till, **Talk** to the runner |
+| Tap a bag or a store product | open its card; tap beside an open card to put it away |
+| Logo (top left) | passport, where the data comes from, sound on/off |
+
+Touch screens and windows under 760 px get a one-row header and no minimap; product cards come up from the bottom on an upright phone.
+
+With a mouse you can also hover over a bag and click it. With a card open, walking along the counter switches the card to the bag in front of you.
 
 ## What comes from commercetools
 
@@ -78,6 +90,7 @@ The catalog is re-read every 45 s, so a price changed in the Merchant Center sho
   - `npcs.ts`: the people, dressed after the design board "05 · The people": staff by role (barista at the wooden stalls, crew with the embroidered logo at the Roastery, cashier at the till), named shoppers (the commuter, Grandpa Otto with his cane, the one bright shopper in brand colours, a child who follows her parent, the student, the tourist whose camera flashes, the winter runner who jogs laps and answers when you press E), a few anonymous shoppers in winter neutrals, and coffee drinkers at the tables
   - `looks.ts`: your three looks (Navy parka, Plum puffer, Earth wool coat), picked on the start screen and remembered, drawn there as flat figures
   - `controls.ts`: input, camera-relative movement with collisions, orbit camera that stays out of walls
+  - `touch.ts`: walking stick, look-around, action button and taps for touch screens (fills the same input as keys and mouse)
   - `render.ts`: HDR → GTAO ambient occlusion → bloom → ACES filmic, vignette and grain; drops AO and resolution if frames run slow
   - `audio.ts`: synthesized crowd murmur, wind, footsteps on snow, cup clinks, basket and till sounds
   - `ui.ts`, `store.ts`, `api.ts`, `styles.css`: HUD, product card, basket, checkout and the client-side cart state. The interface follows the commercetools brand guidelines (commercetools.com/brand-guidelines): light Earth surfaces, Plum text, Violet for actions, Yellow and Teal as highlights, Archivo headlines and Roboto body (fonts in `public/fonts/`), the full logo, never the symbol alone
@@ -90,5 +103,7 @@ The catalog is re-read every 45 s, so a price changed in the Merchant Center sho
 [{ "wait": 1500 }, { "teleport": [0.4, -9.9, 3.1416] }, { "view": [0.35, 0.18, 2.6] }, { "wait": 1000 },
  { "shot": "single-origin" }, { "press": "KeyE" }, { "wait": 1200 }, { "shot": "product-card" }]
 ```
+
+Add `--phone` to run it as a phone (390×844 at 3x, or `--w`/`--h`) with real browser touch events: `finger`, `lift`, `cancel`, `tap` and `steer` (walks to a spot with a thumb on the stick). This is Chrome with a touch screen, not Safari on iOS.
 
 `?autostart` skips the start screen. Steps that add to the basket or check out change data in commercetools, so run `npm run cleanup` afterwards.

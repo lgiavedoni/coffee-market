@@ -184,8 +184,7 @@ export class Passport {
   }
 
   private render() {
-    const count = this.el.querySelector('.passport-count');
-    if (count) count.textContent = `${this.done.size}/${this.stamps.length}`;
+    for (const count of document.querySelectorAll('.passport-count')) count.textContent = `${this.done.size}/${this.stamps.length}`;
     const list = this.el.querySelector('ol');
     if (!list) return;
     list.innerHTML = this.stamps

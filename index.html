@@ -2,7 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#05070d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Coffee Market" />
     <title>Coffee Market · commercetools</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23191741'/><ellipse cx='32' cy='32' rx='15' ry='21' transform='rotate(28 32 32)' fill='%23FFC806'/><path d='M27 13c8 9 2 29 10 38' stroke='%23191741' stroke-width='4' fill='none' stroke-linecap='round'/></svg>" />
     <link rel="stylesheet" href="/src/styles.css" />
@@ -11,7 +15,7 @@
     <canvas id="scene"></canvas>
 
     <div id="prompt" class="prompt hidden" aria-live="polite">
-      <kbd>E</kbd>
+      <kbd class="keys">E</kbd>
       <div><div class="prompt-name"></div><div class="prompt-sub"></div></div>
     </div>
     <div id="marker" class="marker hidden"><span>Pay here</span></div>
@@ -23,13 +27,15 @@
           <img src="/brand/ct-logo.svg" alt="commercetools" />
           <span class="sep" aria-hidden="true"></span>
           <div class="logo">Coffee Market</div>
+          <span class="passport-count" aria-hidden="true">0/0</span>
         </div>
         <div class="live" id="live"><span class="dot"></span><span id="liveText">Connecting to commercetools…</span></div>
+        <button type="button" id="menuBtn" class="menu-btn" aria-label="Passport, sound and data source" aria-expanded="false" aria-controls="menu"></button>
       </div>
       <div class="top-actions">
         <div class="switch" id="marketSwitch" role="group" aria-label="Market">
-          <button data-country="US">US · USD</button>
-          <button data-country="DE">DE · EUR</button>
+          <button data-country="US">US<span class="wide"> · USD</span></button>
+          <button data-country="DE">DE<span class="wide"> · EUR</span></button>
         </div>
         <button id="basketBtn" class="basket-btn" title="Basket (Tab)">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 9h14l-1.3 10.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9L5 9Zm3-1a4 4 0 0 1 8 0h-2a2 2 0 0 0-4 0H8Z"/></svg>
@@ -38,6 +44,16 @@
         </button>
       </div>
     </header>
+
+    <!-- Small screens: the passport and the live line move in here, behind the logo. -->
+    <div id="menu" class="menu hidden">
+      <button type="button" id="soundBtn" class="menu-row" aria-pressed="true"><span>Sound</span><span class="state">On</span></button>
+    </div>
+
+    <!-- Touch screens: walking stick (left thumb) and what E does (right thumb). -->
+    <div id="pad" class="pad" aria-hidden="true"><div class="knob"></div><span class="pad-hint">Walk</span></div>
+    <div class="look-hint" aria-hidden="true">Drag here to look around</div>
+    <button type="button" id="action" class="action hidden"></button>
 
     <aside id="panel" class="panel hidden" aria-live="polite"></aside>
 

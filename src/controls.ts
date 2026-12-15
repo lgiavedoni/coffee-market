@@ -1,6 +1,7 @@
 // Keyboard and mouse: WASD to walk (Shift to run), mouse to orbit the camera (pointer lock after a
-// click, or drag when not locked), wheel to zoom. Third-person player movement and an orbit camera that
-// stays out of walls and above the ground.
+// click, or drag when not locked), wheel to zoom. Fingers are handled in touch.ts, which fills in `stick`
+// and adds to the mouse movement. Third-person player movement and an orbit camera that stays out of walls
+// and above the ground.
 import * as THREE from 'three';
 import type { Character } from './character.ts';
 import type { Colliders } from './collision.ts';
@@ -14,6 +15,10 @@ export class Input {
   wheel = 0;
   locked = false;
   private dragging = false;
+  /** On a phone or tablet (set by touch.ts). */
+  touch = false;
+  /** The walking stick: -1..1 each way, y is forward; zero when no thumb is on it. */
+  readonly stick = { x: 0, y: 0 };
   /** Off while a panel with form fields is open. */
   enabled = true;
   readonly canvas: HTMLCanvasElement;
@@ -57,7 +62,7 @@ export class Input {
   }
 
   lock() {
-    if (!this.locked) this.canvas.requestPointerLock?.()?.catch?.(() => {});
+    if (!this.locked && !this.touch) this.canvas.requestPointerLock?.()?.catch?.(() => {});
   }
 
   unlock() {
@@ -119,7 +124,14 @@ export class Player {
     if (input.down('KeyD', 'ArrowRight')) ix += 1;
     if (input.down('KeyA', 'ArrowLeft')) ix -= 1;
     const run = input.down('ShiftLeft', 'ShiftRight');
-    this.held = ix || iz ? this.held + dt : 0;
+    // The walking stick: how far it is pushed sets the speed; the run needs it at the rim.
+    const push = input.enabled ? Math.min(1, Math.hypot(input.stick.x, input.stick.y)) : 0;
+    const stick = !ix && !iz && push > 0.15;
+    if (stick) {
+      ix = input.stick.x;
+      iz = input.stick.y;
+    }
+    this.held = (ix || iz) && (!stick || push > 0.85) ? this.held + dt : 0;
     // Camera-relative: forward is away from the camera.
     const fx = -Math.sin(cameraYaw);
     const fz = -Math.cos(cameraYaw);
@@ -133,6 +145,7 @@ export class Player {
       return k * k * (3 - 2 * k);
     };
     let target = run ? RUN : WALK + (JOG - WALK) * ease(0.5, 1.6) + (RUN - JOG) * 0.85 * ease(3.0, 4.2);
+    if (stick) target = 0.8 + (JOG - 0.8) * Math.min(1, (push - 0.15) / 0.75) + (RUN - JOG) * ease(0.9, 2.2);
     if (ix || iz) this.autoTarget = undefined;
     if (this.autoTarget && !(ix || iz)) {
       wx = this.autoTarget.x - this.pos.x;
@@ -206,6 +219,8 @@ export class CameraRig {
   manual = false;
   /** Player speed (m/s), set by the game each frame: the view widens a little as you speed up. */
   speed = 0;
+  /** Set by the game: a finger is turning the camera, so it should not turn by itself. */
+  looking = false;
   private fov = 55;
 
   constructor(camera: THREE.PerspectiveCamera) {
@@ -218,7 +233,9 @@ export class CameraRig {
 
   update(dt: number, input: Input, focus: THREE.Vector3, colliders: Colliders) {
     if (this.manual) return;
-    const wantFov = 55 + Math.min(1, Math.max(0, (this.speed - WALK) / (RUN - WALK))) * 9;
+    // An upright phone would see a narrow slice of the market: widen until about 42° fit across.
+    const base = Math.max(55, Math.min(72, (2 * Math.atan(Math.tan((21 * Math.PI) / 180) / this.camera.aspect) * 180) / Math.PI));
+    const wantFov = base + Math.min(1, Math.max(0, (this.speed - WALK) / (RUN - WALK))) * 9;
     this.fov = damp(this.fov, wantFov, 4, dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
@@ -230,6 +247,9 @@ export class CameraRig {
       this.pitch = clamp(this.pitch + m.dy * 0.0022, -0.25, 1.25);
       this.zoom = clamp(this.zoom * (1 + m.wheel * 0.12), 1.4, 11);
     }
+    // One thumb is enough: pushing the stick sideways also brings the camera round.
+    const { x: sx, y: sy } = input.stick;
+    if (input.enabled && !this.looking) this.yaw -= sx * Math.abs(sx) * (sy < 0 ? 1 + 0.6 * sy : 1) * 0.9 * dt;
     this.distance = damp(this.distance, this.zoom, 10, dt);
     const goal = focus.clone().add(new THREE.Vector3(0, 1.52, 0));
     this.target.x = damp(this.target.x, goal.x, 14, dt);

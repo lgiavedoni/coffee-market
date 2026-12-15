@@ -47,7 +47,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #05070d; }
-canvas#scene { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; outline: none; cursor: grab; }
+canvas#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: grab; touch-action: none; }
 body.locked canvas#scene { cursor: none; }
 button { font: inherit; color: inherit; }
 h1, h2, h3, .display { font-family: Archivo, Roboto, sans-serif; }
@@ -264,7 +264,123 @@ body.panel-open .minimap { opacity: 0; pointer-events: none; }
 .look svg { width: 70px; height: 140px; display: block; }
 .fine { font-size: 12px; color: var(--plum-soft); margin: 14px 0 0; line-height: 1.5; }
 
-body.shot .topbar, body.shot .help, body.shot .toasts, body.shot .prompt, body.shot .marker, body.shot .panel, body.shot .passport, body.shot .minimap { display: none !important; }
+body.shot .pad, body.shot .look-hint, body.shot .action, body.shot .menu, body.shot .topbar, body.shot .help, body.shot .toasts, body.shot .prompt, body.shot .marker, body.shot .panel, body.shot .passport, body.shot .minimap { display: none !important; }
 .demo-note { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(99, 89, 255, 0.07); color: var(--plum); font-size: 12.5px; line-height: 1.45; }
 .wish { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--earth-line); font-size: 13px; }
 .wish img { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--earth); }
+
+/* ---- small and touch screens ----
+   body.compact (set in main.ts): a touch screen or a narrow window. One-row header, no map; passport, live
+   line and sound sit in a menu behind the logo. body.touch: walking stick, action button, no key hints. */
+:root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); }
+.taps, .menu-btn, .pad, .look-hint, .action, .brand .passport-count { display: none; }
+body.touch .taps { display: inline; }
+body.touch .keys, body.touch .help { display: none; }
+body.touch { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; touch-action: manipulation; }
+body.touch input { -webkit-user-select: text; user-select: text; }
+
+.compact .minimap, .compact .wide, .compact .brand .sep, .compact .brand .logo { display: none; }
+.compact .topbar { top: calc(10px + var(--sat)); left: calc(10px + var(--sal)); right: calc(10px + var(--sar)); gap: 8px; align-items: center; touch-action: none; }
+.compact .brand { position: relative; height: 44px; padding: 0 10px 0 12px; display: flex; align-items: center; flex: 0 0 auto; }
+.compact .brand-row { gap: 10px; }
+.compact .brand-row img { height: 23px; }
+.compact .brand .passport-count { display: inline-block; padding: 3px 8px; border-radius: 999px; background: var(--yellow); font: 700 12px Archivo, Roboto, sans-serif; }
+.compact .menu-btn { display: block; position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.compact .brand-row::after { content: ''; width: 7px; height: 7px; margin: -4px 4px 0 0; border: solid var(--plum-soft); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+@media (max-width: 350px) { .compact .brand .passport-count { display: none; } }
+.compact .top-actions { gap: 8px; flex: 0 0 auto; }
+.compact .switch button { padding: 0 10px; min-width: 40px; }
+.compact .basket-btn { padding: 0 12px; gap: 7px; }
+.compact #basketTotal { display: none; }
+
+.menu {
+  position: fixed; z-index: 6; top: calc(62px + var(--sat)); left: calc(10px + var(--sal)); width: min(300px, calc(100vw - 20px));
+  max-height: calc(100% - 74px - var(--sat) - var(--sab)); overflow-y: auto; overscroll-behavior: contain;
+  border-radius: var(--radius); background: var(--surface-solid); color: var(--plum); box-shadow: var(--shadow); padding: 4px 14px 6px;
+}
+.menu .passport { position: static; width: auto; background: none; box-shadow: none; backdrop-filter: none; border-radius: 0; transform: none; }
+.menu .passport-head { padding: 8px 0; pointer-events: none; }
+.menu .passport ol { display: grid; padding: 0 0 12px; }
+.menu .live { margin: 0; padding: 10px 0; border-top: 1px solid var(--earth-line); line-height: 1.4; }
+.menu-row { width: 100%; min-height: 44px; display: flex; justify-content: space-between; align-items: center; padding: 0; border: 0; border-top: 1px solid var(--earth-line); background: none; cursor: pointer; font-weight: 700; font-size: 13px; }
+.menu-row .state { color: var(--violet-dark); }
+
+.compact .toasts { top: calc(64px + var(--sat)); bottom: auto; width: calc(100vw - 20px); pointer-events: none; }
+.compact .toast { font-size: 13px; padding: 9px 13px; }
+.compact .prompt { max-width: calc(100vw - 16px); }
+
+/* walking stick: rests bottom left, jumps under the thumb */
+body.touch .pad {
+  display: block; position: fixed; z-index: 3; width: 124px; height: 124px; margin: -62px 0 0 -62px; pointer-events: none;
+  left: calc(96px + var(--sal)); top: calc(100% - 112px - var(--sab)); border-radius: 50%;
+  background: rgba(251, 249, 245, 0.14); border: 2px solid rgba(251, 249, 245, 0.42); opacity: 0.75; transition: opacity 0.2s;
+}
+body.touch .pad.on { opacity: 1; background: rgba(251, 249, 245, 0.2); }
+.pad .knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: var(--surface-solid); box-shadow: 0 4px 14px rgba(25, 23, 65, 0.4); }
+.pad-hint, .look-hint { color: #ffffff; font-weight: 700; font-size: 12.5px; text-shadow: 0 1px 6px rgba(5, 7, 13, 0.9); transition: opacity 0.5s; }
+.pad-hint { position: absolute; left: 0; right: 0; top: calc(100% + 6px); text-align: center; }
+body.touch .look-hint { display: block; position: fixed; z-index: 3; right: calc(20px + var(--sar)); bottom: calc(30px + var(--sab)); pointer-events: none; }
+body.knows-walk .pad-hint, body.knows-look .look-hint { opacity: 0; }
+body.touch .action {
+  display: grid; place-items: center; position: fixed; z-index: 5; right: calc(24px + var(--sar)); bottom: calc(66px + var(--sab));
+  width: 88px; height: 88px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.85); background: var(--violet); color: #ffffff;
+  font: 800 18px Archivo, Roboto, sans-serif; box-shadow: 0 10px 30px rgba(25, 23, 65, 0.5); touch-action: none; cursor: pointer;
+}
+body.touch .action:active { background: var(--violet-dark); transform: scale(0.95); }
+body.touch .prompt { pointer-events: auto; touch-action: none; padding-left: 14px; }
+body.touch.panel-open .pad, body.touch.panel-open .look-hint { opacity: 0; }
+
+body.compact.panel-open .prompt, body.compact.panel-open .marker { display: none; }
+
+/* panels: a sheet from the bottom on an upright phone, a column on the right otherwise */
+body.touch .close { min-width: 44px; min-height: 44px; font-size: 16px; color: var(--plum); }
+body.touch .panel-body { overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+body.touch .panel input { font-size: 16px; } /* below 16px iOS zooms the page into the field */
+body.touch .qty button { width: 44px; height: 44px; }
+body.touch .line .qty button { width: 36px; height: 36px; }
+body.touch .code-chip button { width: 32px; height: 32px; }
+.compact .panel { top: calc(62px + var(--sat)); right: calc(10px + var(--sar)); bottom: calc(10px + var(--sab)); width: min(400px, calc(100vw - 20px)); }
+.compact .panel-head { padding: 8px 10px 6px 16px; }
+.compact .panel-body { padding: 0 16px 14px; }
+.compact .panel-foot { padding: 12px 16px; }
+.compact .panel h2 { font-size: 22px; }
+.compact .buy { display: flex; gap: 10px; align-items: center; }
+.compact .buy .qty { flex: 0 0 auto; }
+.compact .buy .primary { flex: 1; padding: 12px 8px; }
+@media (orientation: portrait) and (max-width: 760px) {
+  .compact .panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-radius: 20px 20px 0 0; animation-name: rise; }
+  .compact .panel[data-kind='basket'], .compact .panel[data-kind='order'] { max-height: 78%; }
+  .compact .panel[data-kind='checkout'] { max-height: calc(100% - 62px - var(--sat)); }
+  .compact .panel-foot { padding-bottom: calc(12px + var(--sab)); }
+  .compact .product-img { height: 116px; aspect-ratio: auto; }
+}
+@keyframes rise { from { transform: translateY(40px); opacity: 0; } }
+@media (orientation: landscape) and (max-height: 500px) {
+  .compact .panel { top: calc(8px + var(--sat)); width: min(360px, 46vw); z-index: 7; }
+  .menu { width: min(480px, calc(100vw - 20px)); }
+  .menu .passport ol { grid-template-columns: 1fr 1fr; }
+  .compact .product-img { height: 110px; aspect-ratio: auto; }
+  .compact .panel-foot { padding: 8px 14px; }
+  .compact .panel-foot .fine { display: none; }
+  .compact .primary { min-height: 44px; padding: 10px 14px; }
+  body.touch .pad { top: calc(100% - 92px - var(--sab)); }
+  .pad-hint { top: auto; bottom: calc(100% + 6px); }
+  body.touch .action { bottom: calc(40px + var(--sab)); }
+  body.touch .look-hint { bottom: calc(14px + var(--sab)); }
+}
+
+/* start card */
+.compact .loading { overflow-y: auto; align-items: start; padding: calc(12px + var(--sat)) 0 calc(12px + var(--sab)); }
+.compact .loading-card { margin: auto; width: min(540px, calc(100vw - 24px)); padding: 22px 20px 18px; }
+.compact .loading-logo { height: 36px; margin-bottom: 14px; }
+.compact .loading-title { font-size: 30px; margin: 0; }
+.compact .loading-sub { font-size: 14.5px; margin: 8px 0 14px; }
+.compact .steps { margin-bottom: 16px; gap: 5px; font-size: 12.5px; }
+.compact .look svg { height: 112px; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .compact .loading-card { width: min(760px, calc(100vw - 24px - var(--sal) - var(--sar))); padding: 16px 20px; }
+  .compact .loading-sub, .compact .steps, .compact .loading-logo { display: none; }
+  .compact .loading-title { font-size: 22px; margin-bottom: 10px; }
+  .compact .look svg { height: 92px; }
+  .compact .looks { margin-bottom: 12px; }
+}
