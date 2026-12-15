@@ -27,9 +27,13 @@ const ADDRESS: Record<Country, CheckoutRequest['address'] & { email: string }> =
   DE: { firstName: 'Alex', lastName: 'Muster', streetName: 'Marktplatz', streetNumber: '3', postalCode: '10115', city: 'Berlin', email: 'shopper@example.com' },
 };
 
+/** Esc on a keyboard, a cross under a finger. `.keys` shows with a keyboard, `.taps` on touch screens. */
+const CLOSE = '<button class="close" aria-label="Close"><span class="keys">Esc</span><span class="taps" aria-hidden="true">✕</span></button>';
+
 export class UI {
   private panel = $('#panel');
   private promptEl = $('#prompt');
+  private promptHalf = 0;
   private markerEl = $('#marker');
   kind?: PanelKind;
   productOpen?: CatalogProduct;
@@ -119,12 +123,17 @@ export class UI {
       return;
     }
     this.promptEl.classList.remove('hidden');
-    this.promptEl.style.left = `${x}px`;
-    this.promptEl.style.top = `${y}px`;
     const n = this.promptEl.querySelector('.prompt-name')!;
     const s = this.promptEl.querySelector('.prompt-sub')!;
-    if (n.textContent !== name) n.textContent = name;
-    if (s.textContent !== sub) s.textContent = sub;
+    if (n.textContent !== name || s.textContent !== sub) {
+      n.textContent = name;
+      s.textContent = sub;
+      this.promptHalf = this.promptEl.offsetWidth / 2;
+    }
+    // Keep the whole label on screen (it matters on a narrow phone).
+    const edge = this.promptHalf + 8;
+    this.promptEl.style.left = `${Math.max(edge, Math.min(Math.max(edge, window.innerWidth - edge), x))}px`;
+    this.promptEl.style.top = `${y}px`;
   }
 
   setMarker(x: number | null, y = 0, edge = false) {
@@ -144,6 +153,7 @@ export class UI {
   private open(kind: PanelKind, html: string) {
     const changed = this.kind !== kind;
     this.kind = kind;
+    this.panel.dataset.kind = kind;
     this.panel.innerHTML = html;
     this.panel.classList.remove('hidden');
     if (!changed) this.panel.style.animation = 'none';
@@ -196,9 +206,12 @@ export class UI {
       .filter(Boolean)
       .map((c) => (String(c).startsWith('<span') ? c : `<span class="chip">${c}</span>`))
       .join('');
+    // On small screens the quantity sits next to the button, so it never scrolls out of sight.
+    const compact = document.body.classList.contains('compact');
+    const qty = `<div class="qty"><button data-q="-1" aria-label="Less">−</button><span>${this.qty}</span><button data-q="1" aria-label="More">+</button></div>`;
     this.open(
       'product',
-      `<div class="panel-head"><span class="eyebrow">${esc(this.productLabel)}</span><button class="close">Esc</button></div>
+      `<div class="panel-head"><span class="eyebrow">${esc(this.productLabel)}</span>${CLOSE}</div>
        <div class="panel-body">
          ${p.image ? `<img class="product-img" src="${esc(p.image)}" alt="" referrerpolicy="no-referrer">` : ''}
          <h2>${esc(p.name)}</h2>
@@ -215,13 +228,12 @@ export class UI {
              )
              .join('')}
          </div>
-         <h3>Quantity</h3>
-         <div class="qty"><button data-q="-1" aria-label="Less">−</button><span>${this.qty}</span><button data-q="1" aria-label="More">+</button></div>
+         ${compact ? '' : `<h3>Quantity</h3>${qty}`}
          <p class="source">Price from commercetools price selection for ${m.currency} · ${m.country} · SKU <code>${esc(v.sku)}</code>. Cart discounts apply in the basket.</p>
        </div>
        <div class="panel-foot">
-         <button class="primary" id="addBtn" ${this.busy || !unit ? 'disabled' : ''}>${this.busy ? 'Adding…' : `Add to basket · ${this.money(total)}`}</button>
-         <div class="source" style="text-align:center">${p.variants.length > 1 ? '<kbd>1</kbd><kbd>2</kbd> size · ' : ''}<kbd>E</kbd> add · <kbd>Esc</kbd> frees the mouse, again to close</div>
+         <div class="buy">${compact ? qty : ''}<button class="primary" id="addBtn" ${this.busy || !unit ? 'disabled' : ''}>${this.busy ? 'Adding…' : `Add to basket · ${this.money(total)}`}</button></div>
+         <div class="source keys" style="text-align:center">${p.variants.length > 1 ? '<kbd>1</kbd><kbd>2</kbd> size · ' : ''}<kbd>E</kbd> add · <kbd>Esc</kbd> frees the mouse, again to close</div>
        </div>`
     );
     for (const r of this.panel.querySelectorAll<HTMLInputElement>('input[name=v]'))
@@ -332,7 +344,7 @@ export class UI {
     const saved = this.wishlist.has(p.id);
     this.open(
       'demo',
-      `<div class="panel-head"><span class="eyebrow">${esc(storeName)} · store</span><button class="close">Esc</button></div>
+      `<div class="panel-head"><span class="eyebrow">${esc(storeName)} · store</span>${CLOSE}</div>
        <div class="panel-body">
          <img class="product-img" src="${esc(p.image)}" alt="" style="object-fit: contain">
          <h2>${esc(p.name)}</h2>
@@ -342,7 +354,7 @@ export class UI {
        </div>
        <div class="panel-foot">
          <button class="primary" id="wishBtn">${saved ? 'Saved to wishlist ✓' : 'Save to wishlist'}</button>
-         <div class="source" style="text-align:center"><kbd>E</kbd> save · <kbd>Esc</kbd> frees the mouse, again to close</div>
+         <div class="source keys" style="text-align:center"><kbd>E</kbd> save · <kbd>Esc</kbd> frees the mouse, again to close</div>
        </div>`
     );
     $('#wishBtn').addEventListener('click', () => this.toggleWish());
@@ -377,12 +389,12 @@ export class UI {
       (cart && cart.lines.length
         ? `${this.linesHtml(cart, true)}<h3>Summary</h3>${this.totalsHtml(cart, false)}
            <p class="source">Totals, discounts and tax are calculated by commercetools for cart <code>${esc(cart.id.slice(0, 8))}…</code> (${esc(cart.currency)}, ${esc(cart.country)}).</p>`
-        : `<div class="empty">Your basket is empty.<br>Walk up to a stall and press <kbd>E</kbd> on a bag of coffee.</div>`) + this.wishlistHtml();
+        : `<div class="empty">Your basket is empty.<br>Walk up to a stall and <span class="keys">press <kbd>E</kbd> on</span><span class="taps">tap</span> a bag of coffee.</div>`) + this.wishlistHtml();
     this.open(
       'basket',
-      `<div class="panel-head"><span class="eyebrow">Basket · ${esc(this.store.market.label)}</span><button class="close">Esc</button></div>
+      `<div class="panel-head"><span class="eyebrow">Basket · ${esc(this.store.market.label)}</span>${CLOSE}</div>
        <div class="panel-body">${body}</div>
-       ${cart && cart.lines.length ? `<div class="panel-foot stack"><button class="primary" id="wayBtn">Walk me to the checkout stall</button><div class="source" style="text-align:center">Pay at the striped <b>Checkout</b> stall: walk up to the till and press <kbd>E</kbd>.</div></div>` : ''}`
+       ${cart && cart.lines.length ? `<div class="panel-foot stack"><button class="primary" id="wayBtn">Walk me to the checkout stall</button><div class="source" style="text-align:center">Pay at the striped <b>Checkout</b> stall: walk up to the till and <span class="keys">press <kbd>E</kbd></span><span class="taps">tap <b>Pay</b></span>.</div></div>` : ''}`
     );
     this.bindQty();
     this.panel.querySelector('#wayBtn')?.addEventListener('click', () => {
@@ -396,7 +408,7 @@ export class UI {
     this.checkoutError = '';
     this.codeError = '';
     if (!cart || !cart.lines.length) {
-      this.open('checkout', `<div class="panel-head"><span class="eyebrow">Checkout</span><button class="close">Esc</button></div><div class="panel-body"><div class="empty">Nothing to pay for yet.<br>Pick some coffee at the stalls first.</div></div>`);
+      this.open('checkout', `<div class="panel-head"><span class="eyebrow">Checkout</span>${CLOSE}</div><div class="panel-body"><div class="empty">Nothing to pay for yet.<br>Pick some coffee at the stalls first.</div></div>`);
       return;
     }
     this.renderCheckout();
@@ -430,7 +442,7 @@ export class UI {
       `<div class="field"><label for="f-${k}">${label}</label><input id="f-${k}" data-k="${k}" type="${type}" value="${esc(f[k] ?? '')}" autocomplete="off"></div>`;
     this.open(
       'checkout',
-      `<div class="panel-head"><span class="eyebrow">Checkout · ${esc(m.label)}</span><button class="close">Esc</button></div>
+      `<div class="panel-head"><span class="eyebrow">Checkout · ${esc(m.label)}</span>${CLOSE}</div>
        <div class="panel-body">
          <h2>Pay at the till</h2>
          <div id="co-lines"></div>
@@ -540,7 +552,7 @@ export class UI {
       this.hooks.onOrdered();
       this.open(
         'order',
-        `<div class="panel-head"><span class="eyebrow">Order placed</span><button class="close">Esc</button></div>
+        `<div class="panel-head"><span class="eyebrow">Order placed</span>${CLOSE}</div>
          <div class="panel-body">
            <div class="success-mark">✓</div>
            <h2>Thank you!</h2>

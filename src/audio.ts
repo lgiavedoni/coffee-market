@@ -8,7 +8,11 @@ export class Sound {
   private nextClink = 3;
 
   start() {
-    if (this.ctx) return;
+    if (this.ctx) {
+      // Phones pause the sound when you leave the page; the next tap brings it back.
+      if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+      return;
+    }
     const ctx = new AudioContext();
     this.ctx = ctx;
     this.master = ctx.createGain();

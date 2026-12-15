@@ -6,6 +6,7 @@ import { Sound } from './audio.ts';
 import { Character } from './character.ts';
 import { Colliders } from './collision.ts';
 import { CameraRig, Input, Player } from './controls.ts';
+import { TouchControls } from './touch.ts';
 import { Crowd } from './npcs.ts';
 import { PLAYER_LOOKS, figureSvg } from './looks.ts';
 import { Renderer } from './render.ts';
@@ -238,6 +239,47 @@ async function boot() {
   const input = new Input(canvas);
   const rig = new CameraRig(camera);
   rig.snap(player.pos);
+  // Small or touch screens: a one-row header without the map; the passport, the live line and the sound
+  // switch go into a menu behind the logo.
+  const menu = $('#menu');
+  const menuBtn = $('#menuBtn');
+  const showMenu = (on: boolean) => {
+    menu.classList.toggle('hidden', !on);
+    menuBtn.setAttribute('aria-expanded', String(on));
+  };
+  let compact = false;
+  const layout = () => {
+    const want = input.touch || window.innerWidth < 760;
+    if (want === compact) return;
+    compact = want;
+    document.body.classList.toggle('compact', compact);
+    if (compact) menu.prepend($('#passport'), $('#live'));
+    else {
+      $('.brand').insertBefore($('#live'), menuBtn);
+      $('#minimap').before($('#passport'));
+      showMenu(false);
+    }
+  };
+  window.addEventListener('resize', layout);
+  menuBtn.addEventListener('click', () => {
+    if (menu.classList.contains('hidden')) ui.close();
+    showMenu(menu.classList.contains('hidden'));
+  });
+  const setMuted = (muted: boolean) => {
+    sound.setMuted(muted);
+    $('#soundBtn').setAttribute('aria-pressed', String(!muted));
+    $('#soundBtn .state').textContent = muted ? 'Off' : 'On';
+  };
+  $('#soundBtn').addEventListener('click', () => {
+    sound.start();
+    setMuted(!sound.muted);
+  });
+  const touch = new TouchControls(canvas, input, {
+    onEnable: layout,
+    onTap: (x, y) => tapAt(x, y),
+    onAction: () => interact(),
+  });
+  layout();
 
   s3(`Market built: ${stalls.length - 1} stalls, ${slots.length} coffees on the counters`);
 
@@ -268,6 +310,7 @@ async function boot() {
       // The product card keeps mouse-look (E adds, 1/2 pick a size; Esc frees the mouse). Basket and
       // checkout need the mouse; when they close, mouse-look comes back if it was on before.
       document.body.classList.toggle('panel-open', !!kind);
+      if (kind) showMenu(false);
       if (kind && kind !== 'product' && kind !== 'demo') {
         if (input.locked) relock = true;
         input.unlock();
@@ -369,22 +412,34 @@ async function boot() {
   type Focus = { kind: 'slot'; slot: Slot } | { kind: 'till' } | { kind: 'demo'; item: StoreFocusItem; store: WorldStore };
   let focus: Focus | undefined;
   let hover: Slot | undefined;
+  /** Size of the 3D view in CSS pixels, as last set by the renderer. */
+  const viewVec = new THREE.Vector2();
+  const viewSize = () => glRenderer.getSize(viewVec);
+  const project = (v: THREE.Vector3) => {
+    const p = v.clone().project(camera);
+    const { width, height } = viewSize();
+    return { x: (p.x * 0.5 + 0.5) * width, y: (-p.y * 0.5 + 0.5) * height, behind: p.z > 1 };
+  };
   const raycaster = new THREE.Raycaster();
   const mouse = new THREE.Vector2();
   const bagMeshes = slots.flatMap((s) => s.bags.map((b) => [b, s] as const));
   let downAt: [number, number] | undefined;
   canvas.addEventListener('mousedown', (e) => (downAt = [e.clientX, e.clientY]));
-  canvas.addEventListener('mousemove', (e) => {
-    if (input.locked) return;
-    mouse.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  /** The bag on the counter under a point of the screen (CSS pixels). */
+  const bagAt = (x: number, y: number) => {
+    const { width, height } = viewSize();
+    mouse.set((x / width) * 2 - 1, -(y / height) * 2 + 1);
     raycaster.setFromCamera(mouse, camera);
     // Only bags on the counter in front of you: hidden ones (not sold in this market) and far ones
     // (their card would close again at once) can't be picked.
     const pickable = bagMeshes.filter(([b, s]) => b.visible && s.anchor.distanceTo(player.pos) < 3.2);
     const hits = raycaster.intersectObjects(pickable.map(([b]) => b), false);
-    const hit = hits[0] ? pickable.find(([b]) => b === hits[0].object)?.[1] : undefined;
-    hover = hit;
-    canvas.style.cursor = hit ? 'pointer' : '';
+    return hits[0] ? pickable.find(([b]) => b === hits[0].object)?.[1] : undefined;
+  };
+  canvas.addEventListener('mousemove', (e) => {
+    if (input.locked) return;
+    hover = bagAt(e.clientX, e.clientY);
+    canvas.style.cursor = hover ? 'pointer' : '';
   });
   canvas.addEventListener('click', (e) => {
     sound.start();
@@ -399,6 +454,32 @@ async function boot() {
 
   const openProduct = (slot: Slot) => {
     ui.showProduct(slot.product, slot.stall.brand ? `commercetools Roastery · ${slot.stall.title}` : `${slot.stall.title} stall`);
+  };
+
+  /** A finger tap on the 3D view: opens the bag, store product or till under it; anywhere else puts an open card away. */
+  const tapAt = (x: number, y: number) => {
+    sound.start();
+    showMenu(false);
+    const bag = bagAt(x, y);
+    if (bag) return openProduct(bag);
+    const near = (p: THREE.Vector3, reach: number) => {
+      if (Math.hypot(p.x - player.pos.x, p.z - player.pos.z) > reach) return Infinity;
+      const at = project(p);
+      return at.behind ? Infinity : Math.hypot(at.x - x, at.y - y);
+    };
+    let best = 70; // px: fingers are not precise
+    let open: (() => void) | undefined;
+    for (const ws of world.stores)
+      for (const it of ws.items) {
+        const d = near(it.anchor, it.reach);
+        if (d < best) {
+          best = d;
+          open = () => ui.showDemoProduct(it.product, ws.info.name);
+        }
+      }
+    if (near(registerPos, 2.6) < best) open = () => void ui.showCheckout();
+    if (open) return open();
+    if (ui.kind !== 'checkout') ui.close(); // a half-filled checkout only closes with its cross
   };
 
   const computeFocus = (): Focus | undefined => {
@@ -549,10 +630,6 @@ async function boot() {
   const clock = new THREE.Clock();
   let elapsed = 0;
   let fps = 60;
-  const project = (v: THREE.Vector3) => {
-    const p = v.clone().project(camera);
-    return { x: (p.x * 0.5 + 0.5) * window.innerWidth, y: (-p.y * 0.5 + 0.5) * window.innerHeight, behind: p.z > 1 };
-  };
 
   const frame = () => {
     const dt = Math.min(0.05, clock.getDelta());
@@ -564,8 +641,8 @@ async function boot() {
       if (code === 'KeyE' || code === 'Enter') interact();
       else if (code === 'Tab') ui.kind === 'basket' ? ui.close() : ui.showBasket();
       else if (code === 'Escape') ui.close();
-      else if (code === 'KeyM') sound.setMuted(!sound.muted);
-      else if (code === 'KeyP') passport.toggle();
+      else if (code === 'KeyM') setMuted(!sound.muted);
+      else if (code === 'KeyP') compact ? showMenu(menu.classList.contains('hidden')) : passport.toggle();
       else if ((code === 'Digit1' || code === 'Digit2') && ui.kind === 'product') ui.selectVariant(code === 'Digit1' ? 0 : 1);
     }
 
@@ -574,6 +651,7 @@ async function boot() {
     me.update(dt, player.speed, player.turnRate, focus?.kind === 'slot' ? focus.slot.anchor : focus?.kind === 'till' ? registerPos : focus?.kind === 'demo' ? focus.item.anchor : undefined);
     crowd.update(dt, player.pos, colliders);
     rig.speed = player.speed;
+    rig.looking = touch.looking;
     rig.update(dt, input, player.pos, colliders);
     updateStores(dt);
     world.update(dt, camera);
@@ -634,8 +712,7 @@ async function boot() {
     // "Pay here" marker over the checkout stall while the basket has something in it.
     if (store.cart?.itemCount && ui.kind !== 'checkout' && ui.kind !== 'order' && focus?.kind !== 'till') {
       const at = project(registerPos.clone().add(new THREE.Vector3(0, 2.3, 0)));
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const { width: w, height: h } = viewSize();
       const off = at.behind || at.x < 0 || at.x > w || at.y < 0;
       if (off) {
         // Off screen: pin to the side the stall is on (relative to the camera), halfway down.
@@ -652,7 +729,9 @@ async function boot() {
       ring.scale.setScalar(focus.item.ring);
       (ring.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.3 * Math.sin(elapsed * 5);
     } else ring.visible = false;
-    minimap.update(player.pos, player.yaw, crowd.positions());
+    if (!compact) minimap.update(player.pos, player.yaw, crowd.positions());
+    if (input.touch)
+      touch.setAction(ui.kind || !focus ? (!ui.kind && crowd.runnerNear(player.pos, 2.6) ? 'Talk' : '') : focus.kind === 'till' ? 'Pay' : 'Look');
 
     renderer.render(dt);
     requestAnimationFrame(frame);
@@ -666,6 +745,7 @@ async function boot() {
       state: () => ({
         pos: player.pos.toArray().map((v) => +v.toFixed(2)),
         yaw: +player.yaw.toFixed(2),
+        camYaw: +rig.yaw.toFixed(2),
         speed: +player.speed.toFixed(2),
         focus: focus?.kind === 'slot' ? focus.slot.product.name : focus?.kind,
         panel: ui.kind,
