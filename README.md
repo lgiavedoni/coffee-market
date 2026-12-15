@@ -29,12 +29,13 @@ The API client needs only these scopes: `view_published_products`, `view_categor
 
 | Key | Action |
 |---|---|
-| W A S D / arrows | walk (camera-relative) |
-| Shift | run |
+| W A S D / arrows | walk (camera-relative). Keep holding to speed up: walk, then a jog after about 1.5 s, then a run after about 4 s |
+| Shift | sprint straight away |
 | Mouse | look around: click the scene to capture the pointer (Esc releases), or drag |
 | Wheel | zoom |
-| E (or Enter) | at a bag: open the product card; with a card open: add to basket (the card then closes). At the till: pay |
-| Tab | basket |
+| E (or Enter) | at a bag: open the product card; with a card open: add to basket (the card then closes). At the till: pay. In a store: open the product card; again: save it to the wishlist |
+| Tab | basket (and the wishlist) |
+| P | market passport |
 | M | sound on/off |
 
 You can also hover over a bag and click it. With a card open, walking along the counter switches the card to the bag in front of you.
@@ -56,6 +57,10 @@ You can also hover over a bag and click it. With a card open, walking along the 
 The catalog is re-read every 45 s, so a price changed in the Merchant Center shows up on the tags without a reload.
 
 **Storefronts.** The shops around the plaza carry the names of brands commercetools lists publicly as customers (customer directory and customer stories on commercetools.com, read December 2026): Sephora, lululemon, BMW, John Lewis, Ulta Beauty, L.L.Bean, Bang & Olufsen, Specsavers, Chanel, Clarks, PetSmart, JD Sports, Panasonic, Five Below, REWE, Screwfix, Woolworths (`plazaStores` in `src/world.ts`). They are names in one shared sign style, not the brands' logos: showing customers' logos, or using this outside a demo, needs their and commercetools' approval.
+
+**Walk-in stores (demo products).** Four of the shops are open: BMW, lululemon, Sephora and Bang & Olufsen (`openIds` in `src/world.ts`). Their sliding doors open when someone comes near, and you can walk in: a showroom car on a turntable, alloy wheel and kids' ride-on at BMW; leggings, hoodie, yoga mats and bottles at lululemon; perfume, lipstick and serum at Sephora; headphones and speakers at Bang & Olufsen. The other shops have their shutters down. **These products do not come from commercetools yet**: they are defined in `src/store-products.ts` (generic names, prices in USD and EUR cents) and modelled in `src/product-models.ts`; their card images, `public/store-products/*.png`, are renders of the same models (`npm run dev`, then `node --no-warnings tools/render-products.ts`, renders them through `studio.html`). They can't be bought; E saves them to a wishlist kept in the browser. To move them to commercetools, import them as products (one product type, a category per store, the image files) and read them from the catalog like the coffee.
+
+**Game layer.** A market passport (P) with nine stamps: the Roastery, coffee in the basket, paying at the till, each walk-in store, a wishlist item and the winter runner. Stamps are kept in the browser. A minimap (bottom right) shows the stalls, the walk-in stores (violet until visited), the people and you.
 
 **The commercetools Roastery.** The stall of the category with key `blends` (`HOUSE_BRAND_CATEGORY_KEY` in `src/brand.ts`) is the market's house brand: a plum sign with the commercetools logo and "ROASTERY", brand-coloured bulbs, a plum counter, and house-brand bags in three designs (plum, kraft with a cream label, yellow with a plum band) with plum price cards. Names, roast, sizes and prices still come from the catalog; the logos are `public/brand/*.svg`, the official files from the commercetools brand kit.
 

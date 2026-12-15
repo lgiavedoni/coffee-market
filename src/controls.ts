@@ -82,8 +82,10 @@ export class Input {
   }
 }
 
-export const WALK = 1.65;
-export const RUN = 4.3;
+/** Speeds in m/s: you start walking, speed up to a jog the longer you hold a direction, Shift sprints. */
+export const WALK = 2.1;
+export const JOG = 3.9;
+export const RUN = 6.2;
 
 export class Player {
   readonly pos = new THREE.Vector3(0, 0, 14);
@@ -91,6 +93,8 @@ export class Player {
   yaw = Math.PI;
   turnRate = 0;
   speed = 0;
+  /** How long a direction has been held (s): drives the walk → jog → run ramp. */
+  private held = 0;
   character: Character;
   /** Scripted walking for tests and the "walk me to the checkout" button: a point to walk to. */
   get autoTarget() {
@@ -115,6 +119,7 @@ export class Player {
     if (input.down('KeyD', 'ArrowRight')) ix += 1;
     if (input.down('KeyA', 'ArrowLeft')) ix -= 1;
     const run = input.down('ShiftLeft', 'ShiftRight');
+    this.held = ix || iz ? this.held + dt : 0;
     // Camera-relative: forward is away from the camera.
     const fx = -Math.sin(cameraYaw);
     const fz = -Math.cos(cameraYaw);
@@ -122,7 +127,12 @@ export class Player {
     const rz = -Math.sin(cameraYaw);
     let wx = fx * iz + rx * ix;
     let wz = fz * iz + rz * ix;
-    let target = run ? RUN : WALK;
+    // Keep holding: walk → jog after ~1.5 s → run after ~4 s. Shift sprints straight away.
+    const ease = (a: number, b: number) => {
+      const k = Math.min(1, Math.max(0, (this.held - a) / (b - a)));
+      return k * k * (3 - 2 * k);
+    };
+    let target = run ? RUN : WALK + (JOG - WALK) * ease(0.5, 1.6) + (RUN - JOG) * 0.85 * ease(3.0, 4.2);
     if (ix || iz) this.autoTarget = undefined;
     if (this.autoTarget && !(ix || iz)) {
       wx = this.autoTarget.x - this.pos.x;
@@ -149,7 +159,7 @@ export class Player {
       wx /= len;
       wz /= len;
     } else target = 0;
-    const accel = target > this.speed ? 9 : 12;
+    const accel = target > this.speed ? (run ? 7 : 9) : 12;
     this.vel.x = damp(this.vel.x, wx * target, accel, dt);
     this.vel.z = damp(this.vel.z, wz * target, accel, dt);
     const before = this.pos.clone();
@@ -187,12 +197,16 @@ export class CameraRig {
   pitch = 0.3;
   distance = 4.2;
   private zoom = 4.2;
+  private softDist = 4.2;
   private target = new THREE.Vector3();
   private actualDist = 4.2;
   readonly camera: THREE.PerspectiveCamera;
   private ray = new THREE.Vector3();
   /** Disable for scripted views (debug hooks / screenshots). */
   manual = false;
+  /** Player speed (m/s), set by the game each frame: the view widens a little as you speed up. */
+  speed = 0;
+  private fov = 55;
 
   constructor(camera: THREE.PerspectiveCamera) {
     this.camera = camera;
@@ -204,6 +218,12 @@ export class CameraRig {
 
   update(dt: number, input: Input, focus: THREE.Vector3, colliders: Colliders) {
     if (this.manual) return;
+    const wantFov = 55 + Math.min(1, Math.max(0, (this.speed - WALK) / (RUN - WALK))) * 9;
+    this.fov = damp(this.fov, wantFov, 4, dt);
+    if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+      this.camera.fov = this.fov;
+      this.camera.updateProjectionMatrix();
+    }
     const m = input.consumeMouse();
     if (input.enabled) {
       this.yaw -= m.dx * 0.0026;
@@ -217,12 +237,15 @@ export class CameraRig {
     this.target.z = damp(this.target.z, goal.z, 14, dt);
     const cp = Math.cos(this.pitch);
     this.ray.set(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp).normalize();
-    // Pull in when something is between the player and the camera; ease back out.
-    const free = colliders.raycast(this.target, this.ray, this.distance + 0.3) - 0.3;
-    const want = Math.max(0.6, Math.min(this.distance, free));
+    // Pull in when something is between the player and the camera; ease back out. A doorway (a soft,
+    // camera-only blocker) is an opening, so the camera may glide through it instead of jumping.
+    const free = colliders.raycast(this.target, this.ray, this.distance + 0.3, 'solid') - 0.3;
+    const soft = colliders.raycast(this.target, this.ray, this.distance + 0.3, 'soft') - 0.3;
+    this.softDist = damp(this.softDist, soft, 6, dt);
+    const want = Math.max(0.6, Math.min(this.distance, free, this.softDist));
     this.actualDist = want < this.actualDist ? want : damp(this.actualDist, want, 3, dt);
     const pos = this.target.clone().addScaledVector(this.ray, this.actualDist);
-    pos.y = Math.max(0.3, pos.y);
+    pos.y = Math.max(0.3, Math.min(pos.y, colliders.ceilingAt(pos.x, pos.z), colliders.ceilingAt(this.target.x, this.target.z)));
     this.camera.position.copy(pos);
     this.camera.lookAt(this.target.x, this.target.y - 0.05 + Math.max(0, -this.pitch) * 0.6, this.target.z);
   }

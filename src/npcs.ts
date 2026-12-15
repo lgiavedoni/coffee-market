@@ -43,11 +43,12 @@ function person(seed: number) {
   return { skin: SKIN[Math.floor(r() * SKIN.length)], hair: HAIR[Math.floor(r() * HAIR.length)], height: 0.94 + r() * 0.1, build: 0.94 + r() * 0.12, longHair: r() < 0.35 };
 }
 
-export type StaffRole = 'barista' | 'roastery' | 'cashier';
+export type StaffRole = 'barista' | 'roastery' | 'cashier' | 'clerk';
 
 export const STAFF: Record<StaffRole, (seed: number) => Outfit> = {
   barista: (seed) => ({ ...person(seed), jacket: 0xb3a68f, coat: 'jacket', pants: 0x2a3442, boots: 0x3a2618, apron: 0x4a5a35, hat: 'beanie', hatColor: 0xb5522b }),
   roastery: (seed) => ({ ...person(seed), jacket: 0x191741, coat: 'puffer', pants: 0x3d3d42, boots: 0x1a1512, hat: 'beanie', hatColor: 0xffc806, scarf: 0x0bbfbf, patch: true }),
+  clerk: (seed) => ({ ...person(seed), jacket: 0x1d1d22, coat: 'jacket', pants: 0x1d1d22, boots: 0x111111, hat: 'none', glasses: seed % 2 === 0 }),
   cashier: (seed) => ({ ...person(seed), jacket: 0xcfc3a8, coat: 'jacket', pants: 0x2b2b2e, boots: 0x1a1512, hat: 'flatcap', hatColor: 0x3d3d42, scarf: 0x8c1d18, glasses: true }),
 };
 
