@@ -37,7 +37,9 @@ export class Input {
       }
       // Enter and Space on a focused button press that button; they are not game keys then.
       const t = e.target as HTMLElement | null;
-      if ((e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') && t && (t.tagName === 'BUTTON' || t.tagName === 'A')) return;
+      if ((e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') && t && ['BUTTON', 'A', 'SUMMARY'].includes(t.tagName)) return;
+      // Inside a panel Tab moves between its fields and buttons; elsewhere it is the basket key.
+      if (e.code === 'Tab' && t?.closest?.('#panel')) return;
       if (e.code === 'Tab') e.preventDefault();
       if (!e.repeat) this.pressedQueue.push(e.code);
       this.keys.add(e.code);
@@ -112,12 +114,15 @@ export class Player {
   set autoTarget(v: THREE.Vector3 | undefined) {
     this.auto = v;
     this.autoStuck = -1; // grace period while accelerating
+    this.autoBest = Infinity;
     this.route = [];
     this.arrive = undefined;
     this.facing = undefined;
   }
   private auto?: THREE.Vector3;
   private autoStuck = -1;
+  /** Closest we got to `auto` so far: jogging on the spot against someone is being stuck too. */
+  private autoBest = Infinity;
   /** The rest of a planned route (path.ts) after `auto`, and what happens at its end. */
   private route: THREE.Vector3[] = [];
   private planned = false;
@@ -179,7 +184,10 @@ export class Player {
     if (ix || iz) this.autoTarget = undefined;
     if (!this.auto) this.planned = false;
     // Next corner of a planned route.
-    while (this.auto && this.route.length && Math.hypot(this.auto.x - this.pos.x, this.auto.z - this.pos.z) < 0.55) this.auto = this.route.shift();
+    while (this.auto && this.route.length && Math.hypot(this.auto.x - this.pos.x, this.auto.z - this.pos.z) < 0.55) {
+      this.auto = this.route.shift();
+      this.autoBest = Infinity;
+    }
     if (this.autoTarget && !(ix || iz)) {
       wx = this.autoTarget.x - this.pos.x;
       wz = this.autoTarget.z - this.pos.z;
@@ -195,12 +203,17 @@ export class Player {
         wz = wz / d + (tx / td) * side * 1.1 + (tz / td) * (td < 3.8 ? 0.6 : 0);
       }
       // Give up if blocked for a while (a stall or a crowd in the way).
-      this.autoStuck = this.speed < 0.25 ? this.autoStuck + dt : 0;
-      if (this.autoStuck > 1.5) {
+      // A planned route only runs straight legs, so not getting closer counts as blocked as well.
+      const closer = d < this.autoBest - 0.05;
+      if (closer) this.autoBest = d;
+      this.autoStuck = this.speed < 0.25 || (this.planned && !closer) ? this.autoStuck + dt : Math.min(this.autoStuck, 0);
+      // Someone stands on the very spot: next to them is close enough.
+      const near = this.planned && !this.route.length && d < 1.2 && this.autoStuck > 0.4;
+      if (this.autoStuck > 1.5 && !near) {
         const blocked = this.arrive?.blocked;
         this.autoTarget = undefined;
         blocked?.();
-      } else if (d < 0.25) {
+      } else if (d < 0.25 || near) {
         const end = this.arrive;
         this.autoTarget = undefined;
         this.facing = end?.face;

@@ -1,17 +1,18 @@
-// Walking routes for "Walk me there": A* over a half-metre grid of the plaza and the walk-in stores, built
+// Walking routes for "Walk me there": A* over a quarter-metre grid of the plaza and the walk-in stores, built
 // once from the colliders, then pulled straight so people don't walk in a staircase.
 import * as THREE from 'three';
 import type { Colliders } from './collision.ts';
 
-const CELL = 0.5;
-/** A little wider than the player (0.3 m), so routes keep clear of corners. */
-const CLEARANCE = 0.38;
+const CELL = 0.25;
+/** Just wider than the player (0.3 m): gaps the player fits through stay open. */
+const CLEARANCE = 0.32;
 
 export class Walkways {
   private cols: number;
   private rows: number;
   private x0: number;
   private z0: number;
+  /** 1 = walkable and connected to the plaza; pockets nobody can walk to don't count. */
   private free: Uint8Array;
 
   constructor(colliders: Colliders) {
@@ -27,6 +28,36 @@ export class Walkways {
         p.set(this.x(i), 0, this.z(j));
         if (!colliders.resolve(p, CLEARANCE)) this.free[j * this.cols + i] = 1;
       }
+    this.keepLargestArea();
+  }
+
+  private keepLargestArea() {
+    const { cols, free } = this;
+    const area = new Int32Array(free.length);
+    let best = 0;
+    let bestSize = 0;
+    for (let c = 0, id = 0; c < free.length; c++) {
+      if (!free[c] || area[c]) continue;
+      id++;
+      area[c] = id;
+      const stack = [c];
+      let size = 0;
+      while (stack.length) {
+        const k = stack.pop()!;
+        size++;
+        const i = k % cols;
+        for (const n of [i > 0 ? k - 1 : -1, i < cols - 1 ? k + 1 : -1, k - cols, k + cols])
+          if (n >= 0 && n < free.length && free[n] && !area[n]) {
+            area[n] = id;
+            stack.push(n);
+          }
+      }
+      if (size > bestSize) {
+        bestSize = size;
+        best = id;
+      }
+    }
+    for (let c = 0; c < free.length; c++) if (area[c] !== best) free[c] = 0;
   }
 
   private x(i: number) {

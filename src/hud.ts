@@ -242,6 +242,8 @@ export class Guide {
   private head = this.el.querySelector<HTMLButtonElement>('#guideHead')!;
   private shown = '';
   private hold = 0;
+  /** Stamps not announced yet: on a phone the guide is hidden while a panel is open. */
+  private stamps: string[] = [];
 
   constructor(onGo: () => void, onHead: () => void) {
     this.go.addEventListener('click', () => {
@@ -260,15 +262,18 @@ export class Guide {
 
   /** Something was just done: say so for a moment before the next stop comes up. */
   stamped(label: string) {
-    this.hold = performance.now() + 2400;
-    this.show('Stamped', label, false, false);
-    this.el.classList.remove('flash');
-    void this.el.offsetWidth;
-    this.el.classList.add('flash');
+    this.stamps.push(label);
   }
 
   set(title: string, state: 'go' | 'walking' | 'here' | 'done') {
     if (performance.now() < this.hold) return;
+    if (this.stamps.length && this.el.getClientRects().length) {
+      this.hold = performance.now() + 2400;
+      this.show('Stamped', this.stamps.shift()!, false, false);
+      this.el.classList.add('flash');
+      setTimeout(() => this.el.classList.remove('flash'), 900);
+      return;
+    }
     this.show({ go: 'Next stop', walking: 'On the way', here: "You're here", done: 'All done' }[state], title, state === 'go' || state === 'walking', state === 'walking');
   }
 

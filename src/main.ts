@@ -322,6 +322,8 @@ async function boot() {
         panelShift.set(sheet ? 0 : (window.innerWidth - p.left) / 2 / window.innerWidth, sheet ? (p.height / 2 / window.innerHeight) * 0.8 : 0);
       } else panelShift.set(0, 0);
       if (kind) showMenu(false);
+      // Opened by hand on the way there: arriving must not open it again over what was typed.
+      if (kind === 'checkout' && player.autoTarget) player.autoTarget = undefined;
       if (kind && kind !== 'product' && kind !== 'demo') {
         if (input.locked) relock = true;
         input.unlock();
@@ -610,6 +612,8 @@ async function boot() {
     at: THREE.Vector3;
     face: THREE.Vector3;
     mark: THREE.Vector3;
+    /** How far from `at` is still fine to stand (big things can't be walked up to). */
+    reach?: number;
     done?: () => void;
   }
   const flat = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -626,7 +630,7 @@ async function boot() {
       return { id: 'till', title: 'Pay at the checkout', name: 'Pay here', at: checkoutFront, face: registerPos, mark: registerPos.clone().setY(registerPos.y + 2.3), done: () => void ui.showCheckout() };
     if (roastery && open.includes('roastery')) return stallStop(roastery, 'roastery', 'Visit the commercetools Roastery', 'Roastery');
     if (open.includes('basket') || open.includes('order')) {
-      const st = closest(stalls.filter((x) => x.slots.length), (x) => x.group.position);
+      const st = closest(stalls.filter((x) => x.slots.some((s) => s.hero.visible)), (x) => x.group.position);
       return st && stallStop(st, `coffee-${st.title}`, 'Pick a coffee', st.brand ? 'Roastery' : st.title);
     }
     const stores = world.stores.filter((ws) => open.includes(`store-${ws.info.id}`));
@@ -638,7 +642,7 @@ async function boot() {
     if (open.includes('wish')) {
       const all = world.stores.flatMap((ws) => ws.items.map((it) => ({ ws, it })));
       const { ws, it } = closest(all, (x) => x.it.anchor);
-      return { id: 'wish', title: 'Save something to your wishlist', name: ws.info.name, at: it.anchor, face: it.anchor, mark: it.anchor.clone().setY(it.anchor.y + 0.9) };
+      return { id: 'wish', title: 'Save something to your wishlist', name: ws.info.name, at: it.anchor, reach: Math.max(2.5, it.reach), face: it.anchor, mark: it.anchor.clone().setY(it.anchor.y + 0.9) };
     }
     const runner = open.includes('runner') && crowd.shoppers.find((s) => s.kind === 'runner');
     if (runner) return { id: 'runner', title: 'Say hi to the winter runner', name: 'Winter runner', at: runner.pos, face: runner.pos, mark: runner.pos.clone().setY(2.3) };
@@ -646,10 +650,10 @@ async function boot() {
   };
 
   /** Walk there around stalls and people; tries another way twice when someone blocks the path. */
-  const walkTo = (at: THREE.Vector3, face?: THREE.Vector3, done?: () => void, tries = 2) => {
-    const route = walkways.route(player.pos, at);
+  const walkTo = (at: THREE.Vector3, face?: THREE.Vector3, done?: () => void, reach?: number, tries = 2) => {
+    const route = walkways.route(player.pos, at, reach);
     if (!route) return ui.toast("There's no way to walk there.");
-    player.follow(route, { face, done, blocked: () => tries > 0 && walkTo(at, face, done, tries - 1) });
+    player.follow(route, { face, done, blocked: () => (tries > 0 ? walkTo(at, face, done, reach, tries - 1) : ui.toast('Someone is in the way. Try again in a moment.')) });
   };
   /** What the walk under way is for (the next stop can change before you arrive). */
   let heading: string | undefined;
@@ -661,7 +665,7 @@ async function boot() {
     ui.close();
     showMenu(false);
     heading = stop.title;
-    walkTo((stop.id === 'runner' && crowd.runnerMeet(player.pos, RUN * 0.8)) || stop.at.clone(), stop.face.clone(), stop.done);
+    walkTo((stop.id === 'runner' && crowd.runnerMeet(player.pos, RUN * 0.8)) || stop.at.clone(), stop.face.clone(), stop.done, stop.reach);
   };
 
   const help = $('#help');
@@ -680,10 +684,11 @@ async function boot() {
   store.addEventListener('cart', () => {
     if (store.cart?.itemCount) passport.stamp('basket');
   });
+  const mapLabel = (st: Stall) => (st.kind === 'checkout' ? 'Checkout' : st.brand ? 'Roastery' : st.title.length > 14 ? `${st.title.slice(0, 13)}…` : st.title);
   const minimap = new Minimap(
     stalls.map((st) => {
       const p = st.group.position;
-      return { x: p.x, z: p.z, w: st.width, d: st.depth, yaw: st.group.rotation.y, kind: st.kind === 'checkout' ? 'checkout' : st.brand ? 'roastery' : 'shop', label: st.kind === 'checkout' ? 'Checkout' : st.brand ? 'Roastery' : st.title.length > 14 ? `${st.title.slice(0, 13)}…` : st.title };
+      return { x: p.x, z: p.z, w: st.width, d: st.depth, yaw: st.group.rotation.y, kind: st.kind === 'checkout' ? 'checkout' : st.brand ? 'roastery' : 'shop', get label() { return mapLabel(st); } }; // the title follows the market
     }),
     world.stores.map((ws) => ({ id: ws.info.id, name: ws.info.name, door: ws.door, yaw: ws.yaw, width: ws.built.width, depth: ws.built.depth }))
   );
