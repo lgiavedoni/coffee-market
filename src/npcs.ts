@@ -161,6 +161,35 @@ export class Crowd {
     return s && s.pos.distanceTo(p) < dist ? s : undefined;
   }
 
+  /** Nobody stands between the camera and the player: whoever steps in there is not drawn meanwhile. */
+  clearView(camera: THREE.Vector3, player: THREE.Vector3) {
+    const dx = player.x - camera.x;
+    const dz = player.z - camera.z;
+    const len = Math.hypot(dx, dz) || 1;
+    for (const { character } of [...this.shoppers, ...this.sippers]) {
+      const p = character.root.position;
+      const along = ((p.x - camera.x) * dx + (p.z - camera.z) * dz) / len;
+      const beside = Math.abs((p.x - camera.x) * dz - (p.z - camera.z) * dx) / len;
+      // A little wider to come back than to go, so nobody flickers at the edge.
+      const w = character.root.visible ? 0.45 : 0.6;
+      character.root.visible = !(along > -0.3 && along < len - 0.25 && beside < w);
+    }
+  }
+
+  /** A point on the runner's lap where someone at `from`, walking at `speed`, gets just before they do. */
+  runnerMeet(from: THREE.Vector3, speed: number): THREE.Vector3 | undefined {
+    const s = this.shoppers.find((x) => x.kind === 'runner');
+    if (!s) return undefined;
+    const a0 = Math.atan2(s.pos.z - LAP.z, s.pos.x - LAP.x);
+    const p = new THREE.Vector3();
+    for (let lead = 0.4; lead < Math.PI * 2; lead += 0.1) {
+      p.set(LAP.x + Math.cos(a0 + lead) * LAP.r, 0, LAP.z + Math.sin(a0 + lead) * LAP.r);
+      if ((Math.hypot(p.x - from.x, p.z - from.z) * 1.15) / speed + 1.2 < (lead * LAP.r) / s.speed) break;
+    }
+    // A step to the outside, so they can pass.
+    return p.sub(new THREE.Vector3(LAP.x, 0, LAP.z)).multiplyScalar(1 + 1 / LAP.r).add(new THREE.Vector3(LAP.x, 0, LAP.z));
+  }
+
   /** Debug/screenshots: stand every shopper in a row facing +z, and stop them walking. */
   frozen = false;
   lineup(x0: number, z: number, gap: number) {

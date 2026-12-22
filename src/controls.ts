@@ -30,7 +30,11 @@ export class Input {
       return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     };
     window.addEventListener('keydown', (e) => {
-      if (typing(e)) return;
+      if (typing(e)) {
+        // Esc leaves the field; a second Esc closes the panel, so a half-filled address is not lost by accident.
+        if (e.code === 'Escape') (e.target as HTMLElement).blur();
+        return;
+      }
       // Enter and Space on a focused button press that button; they are not game keys then.
       const t = e.target as HTMLElement | null;
       if ((e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') && t && (t.tagName === 'BUTTON' || t.tagName === 'A')) return;
@@ -108,9 +112,35 @@ export class Player {
   set autoTarget(v: THREE.Vector3 | undefined) {
     this.auto = v;
     this.autoStuck = -1; // grace period while accelerating
+    this.route = [];
+    this.arrive = undefined;
+    this.facing = undefined;
   }
   private auto?: THREE.Vector3;
   private autoStuck = -1;
+  /** The rest of a planned route (path.ts) after `auto`, and what happens at its end. */
+  private route: THREE.Vector3[] = [];
+  private planned = false;
+  private arrive?: { face?: THREE.Vector3; done?: () => void; blocked?: () => void };
+  private facing?: THREE.Vector3;
+
+  /** Walk a planned route; at the end turn towards `face`, then call `done`. Any walking key stops it. */
+  follow(points: THREE.Vector3[], then: { face?: THREE.Vector3; done?: () => void; blocked?: () => void } = {}) {
+    this.autoTarget = points[0];
+    this.planned = true;
+    this.route = points.slice(1);
+    this.arrive = then;
+  }
+
+  /** Turn on the spot to look at a point. */
+  turnTo(p: THREE.Vector3) {
+    this.facing = p;
+  }
+
+  /** Walking or turning by itself: the camera comes along (CameraRig.follow). */
+  get guided() {
+    return (!!this.auto && this.planned) || !!this.facing;
+  }
 
   constructor(character: Character) {
     this.character = character;
@@ -147,6 +177,9 @@ export class Player {
     let target = run ? RUN : WALK + (JOG - WALK) * ease(0.5, 1.6) + (RUN - JOG) * 0.85 * ease(3.0, 4.2);
     if (stick) target = 0.8 + (JOG - 0.8) * Math.min(1, (push - 0.15) / 0.75) + (RUN - JOG) * ease(0.9, 2.2);
     if (ix || iz) this.autoTarget = undefined;
+    if (!this.auto) this.planned = false;
+    // Next corner of a planned route.
+    while (this.auto && this.route.length && Math.hypot(this.auto.x - this.pos.x, this.auto.z - this.pos.z) < 0.55) this.auto = this.route.shift();
     if (this.autoTarget && !(ix || iz)) {
       wx = this.autoTarget.x - this.pos.x;
       wz = this.autoTarget.z - this.pos.z;
@@ -155,7 +188,7 @@ export class Player {
       const tx = this.pos.x;
       const tz = this.pos.z + 1;
       const td = Math.hypot(tx, tz);
-      if (td < 4.8 && d > 1) {
+      if (!this.planned && td < 4.8 && d > 1) {
         // Tangent around the tree on the side that leads towards the target, plus a little outward push.
         const side = Math.sign(-(wx / d) * tz + (wz / d) * tx) || 1;
         wx = wx / d + (-tz / td) * side * 1.1 + (tx / td) * (td < 3.8 ? 0.6 : 0);
@@ -163,9 +196,17 @@ export class Player {
       }
       // Give up if blocked for a while (a stall or a crowd in the way).
       this.autoStuck = this.speed < 0.25 ? this.autoStuck + dt : 0;
-      if (this.autoStuck > 1.5) this.autoTarget = undefined;
-      if (d < 0.25) this.autoTarget = undefined;
-      target = d < 1 ? WALK * Math.max(0.3, d) : RUN * 0.8;
+      if (this.autoStuck > 1.5) {
+        const blocked = this.arrive?.blocked;
+        this.autoTarget = undefined;
+        blocked?.();
+      } else if (d < 0.25) {
+        const end = this.arrive;
+        this.autoTarget = undefined;
+        this.facing = end?.face;
+        end?.done?.();
+      }
+      target = d < 1 && !this.route.length ? WALK * Math.max(0.3, d) : RUN * 0.8;
     }
     const len = Math.hypot(wx, wz);
     if (len > 0) {
@@ -195,6 +236,12 @@ export class Player {
       const step = d * Math.min(1, dt * 10);
       this.yaw += step;
       this.turnRate = step / Math.max(dt, 1e-4);
+    } else if (this.facing) {
+      const d = angleDelta(this.yaw, Math.atan2(this.facing.x - this.pos.x, this.facing.z - this.pos.z));
+      const step = d * Math.min(1, dt * 6);
+      this.yaw += step;
+      this.turnRate = step / Math.max(dt, 1e-4);
+      if (Math.abs(d) < 0.03) this.facing = undefined;
     } else this.turnRate = damp(this.turnRate, 0, 8, dt);
     this.character.root.position.copy(this.pos);
     this.character.root.rotation.y = this.yaw;
@@ -207,7 +254,7 @@ export class Player {
 
 export class CameraRig {
   yaw = 0;
-  pitch = 0.3;
+  pitch = 0.2;
   distance = 4.2;
   private zoom = 4.2;
   private softDist = 4.2;
@@ -221,6 +268,12 @@ export class CameraRig {
   speed = 0;
   /** Set by the game: a finger is turning the camera, so it should not turn by itself. */
   looking = false;
+  /** Set by the game while you are walked somewhere: come round behind this heading (the player's yaw). */
+  follow?: number;
+  private followHold = 0;
+  /** Step to the side (m) so your own back doesn't hide what you are looking at. */
+  shoulder = 0;
+  private side = 0;
   private fov = 55;
 
   constructor(camera: THREE.PerspectiveCamera) {
@@ -247,11 +300,19 @@ export class CameraRig {
       this.pitch = clamp(this.pitch + m.dy * 0.0022, -0.25, 1.25);
       this.zoom = clamp(this.zoom * (1 + m.wheel * 0.12), 1.4, 11);
     }
+    // Looking around by hand wins over following for a moment.
+    this.followHold = m.dx || m.dy ? 1.2 : Math.max(0, this.followHold - dt);
+    if (this.follow !== undefined && !this.followHold && !this.looking) this.yaw += angleDelta(this.yaw, this.follow + Math.PI) * (1 - Math.exp(-2.6 * dt));
     // One thumb is enough: pushing the stick sideways also brings the camera round.
     const { x: sx, y: sy } = input.stick;
     if (input.enabled && !this.looking) this.yaw -= sx * Math.abs(sx) * (sy < 0 ? 1 + 0.6 * sy : 1) * 0.9 * dt;
     this.distance = damp(this.distance, this.zoom, 10, dt);
     const goal = focus.clone().add(new THREE.Vector3(0, 1.52, 0));
+    this.side = damp(this.side, this.shoulder, 4, dt);
+    if (this.side > 0.01) {
+      const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      goal.addScaledVector(right, Math.max(0, Math.min(this.side, colliders.raycast(goal, right, this.side + 0.35, 'solid') - 0.35)));
+    }
     this.target.x = damp(this.target.x, goal.x, 14, dt);
     this.target.y = damp(this.target.y, goal.y, 8, dt);
     this.target.z = damp(this.target.z, goal.z, 14, dt);

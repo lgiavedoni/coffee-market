@@ -35,7 +35,9 @@ The API client needs only these scopes: `view_published_products`, `view_categor
 | Wheel | zoom |
 | E (or Enter) | at a bag: open the product card; with a card open: add to basket (the card then closes). At the till: pay. In a store: open the product card; again: save it to the wishlist |
 | Tab | basket (and the wishlist) |
+| G | walk to the next stop (any walking key stops the walk) |
 | P | market passport |
+| H | show all keys |
 | M | sound on/off |
 
 On a phone or tablet:
@@ -46,11 +48,12 @@ On a phone or tablet:
 | Right half: drag | look around, also while walking |
 | Round button, or the label over a product | what E does: **Look** at a product, **Pay** at the till, **Talk** to the runner |
 | Tap a bag or a store product | open its card; tap beside an open card to put it away |
+| **Take me there** (top) | walk to the next stop |
 | Logo (top left) | passport, where the data comes from, sound on/off |
 
 Touch screens and windows under 760 px get a one-row header and no minimap; product cards come up from the bottom on an upright phone.
 
-With a mouse you can also hover over a bag and click it. With a card open, walking along the counter switches the card to the bag in front of you.
+With a mouse you can also hover over a bag and click it, and click a place on the map to walk there. With a card open, walking along the counter switches the card to the bag in front of you.
 
 ## What comes from commercetools
 
@@ -72,7 +75,7 @@ The catalog is re-read every 45 s, so a price changed in the Merchant Center sho
 
 **Walk-in stores (demo products).** Four of the shops are open: BMW, lululemon, Sephora and Bang & Olufsen (`openIds` in `src/world.ts`). Their sliding doors open when someone comes near, and you can walk in: a showroom car on a turntable, alloy wheel and kids' ride-on at BMW; leggings, hoodie, yoga mats and bottles at lululemon; perfume, lipstick and serum at Sephora; headphones and speakers at Bang & Olufsen. The other shops have their shutters down. **These products do not come from commercetools yet**: they are defined in `src/store-products.ts` (generic names, prices in USD and EUR cents) and modelled in `src/product-models.ts`; their card images, `public/store-products/*.png`, are renders of the same models (`npm run dev`, then `node --no-warnings tools/render-products.ts`, renders them through `studio.html`). They can't be bought; E saves them to a wishlist kept in the browser. To move them to commercetools, import them as products (one product type, a category per store, the image files) and read them from the catalog like the coffee.
 
-**Game layer.** A market passport (P) with nine stamps: the Roastery, coffee in the basket, paying at the till, each walk-in store, a wishlist item and the winter runner. Stamps are kept in the browser. A minimap (bottom right) shows the stalls, the walk-in stores (violet until visited), the people and you.
+**Game layer.** A line at the top left always names the next stop (the Roastery, a coffee, the till while the basket has something in it, then the open stores, the wishlist and the runner), with a marker over the place, a ring on the map and **Take me there** (G), which walks you around stalls and people (`path.ts`) and opens the checkout when the walk ends at the till. A market passport (P) with nine stamps: the Roastery, coffee in the basket, paying at the till, each walk-in store, a wishlist item and the winter runner. Stamps are kept in the browser. A minimap (bottom right) names the stalls and the till and shows the walk-in stores (violet until visited), the people and you.
 
 **The commercetools Roastery.** The stall of the category with key `blends` (`HOUSE_BRAND_CATEGORY_KEY` in `src/brand.ts`) is the market's house brand: a plum sign with the commercetools logo and "ROASTERY", brand-coloured bulbs, a plum counter, and house-brand bags in three designs (plum, kraft with a cream label, yellow with a plum band) with plum price cards. Names, roast, sizes and prices still come from the catalog; the logos are `public/brand/*.svg`, the official files from the commercetools brand kit.
 

@@ -218,14 +218,16 @@ export class Character {
     this.neck.add(this.head);
     this.head.position.y = 0.14;
     add(this.head, new THREE.SphereGeometry(0.1, 28, 22), skin, [0, 0, 0], undefined, [0.9, 1.12, 1.0]);
-    add(this.head, new THREE.SphereGeometry(0.06, 16, 12), skin, [0, -0.06, 0.03], undefined, [1.05, 0.8, 1]); // jaw
+    add(this.head, new THREE.SphereGeometry(0.06, 16, 12), skin, [0, -0.058, 0.021], undefined, [1.1, 0.88, 1]); // jaw
     add(this.head, new THREE.SphereGeometry(0.016, 10, 8), skin, [0, -0.005, 0.1], undefined, [0.9, 1.2, 1.1]); // nose
     const eye = mat(0x1a1410, 0.25);
     for (const x of [-0.033, 0.033]) {
-      add(this.head, new THREE.SphereGeometry(0.011, 10, 8), eye, [x, 0.02, 0.086]);
+      add(this.head, new THREE.SphereGeometry(0.0125, 12, 10), eye, [x, 0.016, 0.086], undefined, [0.9, 1.15, 0.8]);
       add(this.head, new THREE.BoxGeometry(0.03, 0.006, 0.01), hair, [x, 0.043, 0.088], [0, 0, x > 0 ? -0.1 : 0.1]);
       add(this.head, new THREE.SphereGeometry(0.022, 10, 8), skin, [x * 2.75, 0.0, -0.005], undefined, [0.45, 1, 0.8]); // ears
     }
+    // A small smile.
+    add(this.head, new THREE.TorusGeometry(0.021, 0.0028, 6, 14, 1.9), mat(new THREE.Color(outfit.skin).multiplyScalar(0.42).getHex(), 0.7), [0, -0.029, 0.0925], [0.12, 0, Math.PI + (Math.PI - 1.9) / 2]);
     // Hair cap (back and sides), longer hair optional.
     // SphereGeometry phi: 0 → -x, π/2 → +z (face), π → +x, 3π/2 → -z (back).
     add(this.head, new THREE.SphereGeometry(0.106, 24, 10, 0, Math.PI * 2, 0, Math.PI * 0.36), hair, [0, 0.006, -0.004], undefined, [0.93, 1.13, 1.04]);
@@ -234,11 +236,11 @@ export class Character {
     const hatColor = outfit.hatColor ?? 0xd9ccb4;
     if (outfit.hat === 'beanie' || outfit.hat === 'bobble') {
       const knitMat = mat(hatColor, 0.95, { normalMap: knit, normalScale: new THREE.Vector2(0.6, 0.6) });
-      add(this.head, new THREE.SphereGeometry(0.112, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), knitMat, [0, 0.035, -0.004], undefined, [0.95, 1.2, 1.05]);
-      add(this.head, new THREE.CylinderGeometry(0.108, 0.108, 0.05, 24, 1, true), knitMat, [0, 0.04, -0.004], undefined, [0.95, 1, 1.05]).material = knitMat;
+      add(this.head, new THREE.SphereGeometry(0.112, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.5), knitMat, [0, 0.062, -0.006], [-0.1, 0, 0], [0.95, 1.08, 1.05]); // the brim sits above the eyebrows
+      add(this.head, new THREE.CylinderGeometry(0.108, 0.108, 0.05, 24, 1, true), knitMat, [0, 0.07, -0.006], [-0.1, 0, 0], [0.96, 1, 1.06]).material = knitMat;
       const bobble = outfit.hat === 'bobble';
       const pom = bobble ? mat(outfit.pompom ?? hatColor, 0.95, { normalMap: knit, normalScale: new THREE.Vector2(0.6, 0.6) }) : knitMat;
-      add(this.head, new THREE.SphereGeometry(bobble ? 0.058 : 0.038, 14, 10), pom, [0, bobble ? 0.19 : 0.175, -0.01]);
+      add(this.head, new THREE.SphereGeometry(bobble ? 0.058 : 0.038, 14, 10), pom, [0, bobble ? 0.205 : 0.19, -0.024]);
     } else if (outfit.hat === 'flatcap') {
       const capMat = mat(hatColor, 0.9, { normalMap: knit, normalScale: new THREE.Vector2(0.4, 0.4) });
       add(this.head, new THREE.SphereGeometry(0.114, 24, 10, 0, Math.PI * 2, 0, Math.PI * 0.36), capMat, [0, 0.03, -0.006], [0.12, 0, 0], [0.98, 0.78, 1.1]);

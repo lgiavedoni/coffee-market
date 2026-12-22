@@ -224,7 +224,7 @@ export function buildStall(opts: StallOptions): Stall {
   // Sign.
   const drawSign = (title: string, subtitle: string) => (opts.brand ? roasterySign(`${title} · ${subtitle}`) : signCanvas(title, subtitle));
   const signTex = texture(drawSign(opts.title, opts.subtitle));
-  const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.9, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.22 });
+  const signMat = new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.9, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.6 });
   const signW = Math.min(W - 0.3, 4.2);
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(signW, signW * (220 / 1024)), signMat);
   sign.position.set(0, fasciaY, D / 2 + 0.065);
@@ -248,7 +248,7 @@ export function buildStall(opts: StallOptions): Stall {
   }
 
   // Bulbs along the front eave and under the fascia.
-  stringOfBulbs(new THREE.Vector3(-W / 2 - 0.3, eaveY - 0.02, run - 0.02), new THREE.Vector3(W / 2 + 0.3, eaveY - 0.02, run - 0.02), 0.14, 0.26, mats.bulb, group, opts.brand ? brandBulbColor : undefined);
+  stringOfBulbs(new THREE.Vector3(-W / 2 - 0.3, eaveY - 0.02, run - 0.02), new THREE.Vector3(W / 2 + 0.3, eaveY - 0.02, run - 0.02), 0.03, 0.26, mats.bulb, group, opts.brand ? brandBulbColor : undefined);
 
   // Warm lamp hidden under the fascia, washing the counter and the shelves behind it.
   const light = new THREE.SpotLight(0xffb36a, 8 + W * 1.5, 7, Math.min(1.4, Math.atan2(W / 2 + 0.3, 1.1)), 0.9, 1.6);
