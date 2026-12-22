@@ -282,19 +282,30 @@ export function buildStore(info: StoreInfo, w: number, depth: number): BuiltStor
   };
 }
 
-/** A closed store's front: a lowered roller shutter with a small sign. */
-let shutterMats: { face: THREE.Material; head: THREE.Material } | undefined;
+/** A closed store's front: a lowered roller shutter with a holiday notice on it. */
+let shutterMats: { face: THREE.Material; head: THREE.Material; notice: THREE.Material } | undefined;
+const NOTICE: [number, number] = [1024, 500]; // canvas size, and so the notice's proportions
 export function closedShutter(width = 2.6): THREE.Group {
   const g = new THREE.Group();
   // One set of materials for every shutter, so the houses' bake merges them all.
-  shutterMats ??= { face: shutterFace(), head: new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 }) };
+  shutterMats ??= {
+    face: shutterFace(),
+    head: new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 }),
+    notice: holidayNotice(),
+  };
   const shutter = new THREE.Mesh(new THREE.BoxGeometry(width, 2.9, 0.06), shutterMats.face);
   shutter.position.set(0, 1.45, 0.03);
   shutter.castShadow = true;
   shutter.receiveShadow = true;
   const head = new THREE.Mesh(new THREE.BoxGeometry(width + 0.2, 0.32, 0.3), shutterMats.head);
   head.position.set(0, 3.06, 0.1);
-  g.add(shutter, head);
+  // The notice is its own panel (not part of the shutter's texture), so it keeps its proportions and
+  // stays sharp on shutters of every width.
+  const noticeW = Math.min(1.9, width - 0.2);
+  const notice = new THREE.Mesh(new THREE.PlaneGeometry(noticeW, (noticeW * NOTICE[1]) / NOTICE[0]), shutterMats.notice);
+  notice.position.set(0, 1.5, 0.075);
+  notice.receiveShadow = true;
+  g.add(shutter, head, notice);
   return g;
 }
 
@@ -306,12 +317,52 @@ function shutterFace() {
     ctx.fillStyle = 'rgba(0,0,0,0.25)';
     ctx.fillRect(0, y + 10, 256, 2);
   }
+  return new THREE.MeshStandardMaterial({ map: texture(c), roughness: 0.5, metalness: 0.6 });
+}
+
+/** The friendly sign on a closed shop: the shop is on holiday, the online shop is open. */
+function holidayNotice() {
+  const [W, H] = NOTICE;
+  const [c, ctx] = canvas(W, H);
   ctx.fillStyle = '#f7f2ea';
-  ctx.fillRect(68, 120, 120, 44);
-  ctx.fillStyle = '#191741';
-  ctx.font = `700 26px Archivo, Arial, sans-serif`;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#191741';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(24, 24, W - 48, H - 48);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CLOSED', 128, 143);
-  return new THREE.MeshStandardMaterial({ map: texture(c), roughness: 0.5, metalness: 0.6 });
+  /** One line of text, made smaller until it fits `max` pixels. */
+  const line = (text: string, weight: number, size: number, y: number, color: string, max: number) => {
+    do ctx.font = `${weight} ${size}px Archivo, Arial, sans-serif`;
+    while (ctx.measureText(text).width > max && --size > 16);
+    ctx.fillStyle = color;
+    ctx.fillText(text, W / 2, y);
+  };
+  line('We are already', 800, 84, 106, '#191741', 680);
+  line('in holidays.', 800, 84, 194, '#191741', 680);
+  line('Come and visit', 700, 70, 308, '#4e4ed8', 680);
+  line('our online shop.', 700, 70, 386, '#4e4ed8', 680);
+  // A snowflake either side of the headline.
+  ctx.strokeStyle = '#0bbfbf';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  for (const x of [120, W - 120]) {
+    for (let k = 0; k < 6; k++) {
+      const a = (k * Math.PI) / 3;
+      const [dx, dy] = [Math.cos(a), Math.sin(a)];
+      ctx.beginPath();
+      ctx.moveTo(x, 150);
+      ctx.lineTo(x + dx * 42, 150 + dy * 42);
+      // Two small branches on each arm.
+      for (const s of [-1, 1]) {
+        const b = a + (s * Math.PI) / 4;
+        ctx.moveTo(x + dx * 24, 150 + dy * 24);
+        ctx.lineTo(x + dx * 24 + Math.cos(b) * 14, 150 + dy * 24 + Math.sin(b) * 14);
+      }
+      ctx.stroke();
+    }
+  }
+  // Paper, slightly self-lit so it reads like the lit shop windows at blue hour.
+  const map = texture(c);
+  return new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.85 });
 }
