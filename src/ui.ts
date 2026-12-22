@@ -444,7 +444,7 @@ export class UI {
       'checkout',
       `<div class="panel-head"><span class="eyebrow">Checkout · ${esc(m.label)}</span>${CLOSE}</div>
        <div class="panel-body">
-         <h2>Pay at the till</h2>
+         <h2>Pay at the checkout</h2>
          <div id="co-lines"></div>
          <h3>Discount code</h3>
          <div class="code-row field"><input id="codeInput" placeholder="Enter code" maxlength="100"><button id="codeBtn">Apply</button></div>
