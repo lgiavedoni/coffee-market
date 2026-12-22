@@ -26,7 +26,7 @@
         <div class="brand-row">
           <img src="/brand/ct-logo.svg" alt="commercetools" />
           <span class="sep" aria-hidden="true"></span>
-          <div class="logo">Coffee Market</div>
+          <div class="logo">Winter Market</div>
           <span class="passport-count" aria-hidden="true">0/0</span>
         </div>
         <div class="live" id="live"><span class="dot"></span><span id="liveText">Connecting to commercetools…</span></div>
@@ -57,21 +57,33 @@
 
     <aside id="panel" class="panel hidden" aria-live="polite"></aside>
 
-    <section id="passport" class="passport" aria-label="Market passport">
-      <button type="button" class="passport-head"><span>Market passport</span><span class="passport-count">0/0</span></button>
-      <ol></ol>
+    <!-- What to do next, and the walk there; the passport unfolds below it (small screens: in the menu). -->
+    <section id="guide" class="guide" aria-label="Next stop">
+      <div class="guide-row">
+        <button type="button" id="guideHead" class="guide-head" aria-expanded="false" aria-controls="passport" title="Market passport (P)">
+          <span class="ring passport-count" aria-hidden="true">0/0</span>
+          <span class="guide-text" aria-live="polite"><span class="guide-kicker">Next stop</span><span class="guide-title"></span></span>
+        </button>
+        <button type="button" id="guideGo" class="guide-go"><kbd class="keys">G</kbd><span class="go-label">Take me there</span></button>
+      </div>
+      <section id="passport" class="passport" aria-label="Market passport">
+        <div class="passport-head"><span>Market passport</span><span class="passport-count">0/0</span></div>
+        <ol></ol>
+      </section>
     </section>
-    <canvas id="minimap" class="minimap" aria-label="Map of the market"></canvas>
+    <canvas id="minimap" class="minimap" aria-label="Map of the market. Click a place to walk there." title="Click a place to walk there"></canvas>
 
     <div id="help" class="help">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</span>
-      <span>hold to speed up · <kbd>Shift</kbd> sprint</span>
-      <span><kbd>Mouse</kbd> look · click to capture</span>
-      <span><kbd>Wheel</kbd> zoom</span>
-      <span><kbd>E</kbd> pick up / pay</span>
-      <span><kbd>Tab</kbd> basket</span>
-      <span><kbd>P</kbd> passport</span>
-      <span><kbd>M</kbd> sound</span>
+      <span><kbd>Mouse</kbd> look</span>
+      <span><kbd>E</kbd> pick up</span>
+      <span class="more"><kbd>Shift</kbd> run</span>
+      <span class="more"><kbd>Wheel</kbd> zoom</span>
+      <span class="more"><kbd>G</kbd> walk to the next stop</span>
+      <span class="more"><kbd>Tab</kbd> basket</span>
+      <span class="more"><kbd>P</kbd> passport</span>
+      <span class="more"><kbd>M</kbd> sound</span>
+      <button type="button" id="helpBtn" aria-expanded="false"><kbd>H</kbd> <span>all keys</span></button>
     </div>
     <div id="toasts" class="toasts"></div>
 
@@ -80,7 +92,6 @@
         <img class="loading-logo" src="/brand/ct-logo.svg" alt="commercetools" />
         <h1 class="loading-title">Winter Market</h1>
         <p class="loading-sub">A winter coffee market whose shelves, prices, baskets and orders come live from commercetools.</p>
-        <ol id="loadingSteps" class="steps"></ol>
         <form id="lockForm" class="lock hidden">
           <label for="lockInput">Password</label>
           <div class="lock-row">
@@ -91,7 +102,8 @@
         </form>
         <div class="looks-label">Pick your look</div>
         <div id="looks" class="looks" role="group" aria-label="Your look"></div>
-        <button id="enter" class="primary" disabled>Loading…</button>
+        <button id="enter" class="primary" disabled>Opening the market…</button>
+        <ol id="loadingSteps" class="steps" aria-live="polite"></ol>
         <p class="fine">Demo store created for testing purposes only. No payments will be taken and no orders will be shipped. Brand-related business activities are presented in a simplified manner and serve only as examples.</p>
       </div>
     </div>

@@ -5,7 +5,7 @@ import type { Catalog, CatalogCategory, Country } from '../shared/types.ts';
 import { Sound } from './audio.ts';
 import { Character } from './character.ts';
 import { Colliders } from './collision.ts';
-import { CameraRig, Input, Player } from './controls.ts';
+import { CameraRig, Input, Player, RUN } from './controls.ts';
 import { TouchControls } from './touch.ts';
 import { Crowd } from './npcs.ts';
 import { PLAYER_LOOKS, figureSvg } from './looks.ts';
@@ -14,9 +14,10 @@ import { buildStall, relabel, type Slot, type Stall } from './stall.ts';
 import { Store } from './store.ts';
 import { ApiError, api } from './api.ts';
 import { UI } from './ui.ts';
-import { formatMoney } from './util.ts';
+import { damp, formatMoney, smoothstep } from './util.ts';
 import { buildWorld, type WorldStore } from './world.ts';
-import { Minimap, Passport } from './hud.ts';
+import { Guide, Minimap, Passport } from './hud.ts';
+import { Walkways } from './path.ts';
 import { HOUSE_BRAND_CATEGORY_KEY, loadBrand } from './brand.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -86,6 +87,8 @@ function unlock(): Promise<void> {
 }
 
 async function boot() {
+  const autostart = new URLSearchParams(location.search).has('autostart');
+  document.body.classList.toggle('intro', !autostart);
   const canvas = $<HTMLCanvasElement>('#scene');
   const store = new Store();
   const country = (localStorage.getItem('coffee-market.country') as Country | null) ?? 'US';
@@ -115,7 +118,7 @@ async function boot() {
   const s2 = step('Checking for a basket from an earlier visit…');
   try {
     await store.restoreCart();
-    s2(store.cart?.itemCount ? `Basket restored: ${store.cart.itemCount} items, ${formatMoney(store.cart.total, store.market.locale)}` : 'No open basket: a new commercetools cart starts with your first coffee');
+    s2(store.cart?.itemCount ? `Basket restored: ${store.cart.itemCount} item${store.cart.itemCount === 1 ? '' : 's'}, ${formatMoney(store.cart.total, store.market.locale)}` : 'No open basket: a new commercetools cart starts with your first coffee');
   } catch {
     s2('Basket could not be restored; starting fresh', 'done');
   }
@@ -256,7 +259,7 @@ async function boot() {
     if (compact) menu.prepend($('#passport'), $('#live'));
     else {
       $('.brand').insertBefore($('#live'), menuBtn);
-      $('#minimap').before($('#passport'));
+      $('#guide').append($('#passport'));
       showMenu(false);
     }
   };
@@ -281,7 +284,8 @@ async function boot() {
   });
   layout();
 
-  s3(`Market built: ${stalls.length - 1} stalls, ${slots.length} coffees on the counters`);
+  const waiting = store.cart?.itemCount ?? 0;
+  s3(`${slots.length} coffees at ${stalls.length - 1} stalls, priced live from commercetools`);
 
   // ---- basket visuals follow the commercetools cart ---------------------------------------------------
   const slotByProduct = new Map(slots.map((s) => [s.product.id, s]));
@@ -305,12 +309,21 @@ async function boot() {
   // ---- UI -----------------------------------------------------------------------------------------------
   let switching = false;
   let relock = false;
+  const panelShift = new THREE.Vector2();
   const ui = new UI(store, {
     onPanel(kind) {
       // The product card keeps mouse-look (E adds, 1/2 pick a size; Esc frees the mouse). Basket and
       // checkout need the mouse; when they close, mouse-look comes back if it was on before.
       document.body.classList.toggle('panel-open', !!kind);
+      // The picture moves over so what you look at stays in the middle of what the panel leaves free.
+      if (kind) {
+        const p = $('#panel').getBoundingClientRect();
+        const sheet = p.width > window.innerWidth * 0.8;
+        panelShift.set(sheet ? 0 : (window.innerWidth - p.left) / 2 / window.innerWidth, sheet ? (p.height / 2 / window.innerHeight) * 0.8 : 0);
+      } else panelShift.set(0, 0);
       if (kind) showMenu(false);
+      // Opened by hand on the way there: arriving must not open it again over what was typed.
+      if (kind === 'checkout' && player.autoTarget) player.autoTarget = undefined;
       if (kind && kind !== 'product' && kind !== 'demo') {
         if (input.locked) relock = true;
         input.unlock();
@@ -364,8 +377,11 @@ async function boot() {
       }
     },
     onWayToCheckout() {
-      player.autoTarget = checkoutFront.clone();
+      heading = 'Pay at the checkout';
+      walkTo(checkoutFront, registerPos, () => void ui.showCheckout());
     },
+    onNext: () => goNext(),
+    nextStop: () => nextStop()?.title,
   });
   ui.renderTop();
 
@@ -569,26 +585,118 @@ async function boot() {
   const passport = new Passport([
     { id: 'roastery', label: 'Visit the commercetools Roastery' },
     { id: 'basket', label: 'Put coffee in your basket' },
-    { id: 'order', label: 'Pay at the till' },
+    { id: 'order', label: 'Pay at the checkout' },
     ...world.stores.map((ws) => ({ id: `store-${ws.info.id}`, label: `Walk into ${ws.info.name}` })),
     { id: 'wish', label: 'Save something to your wishlist' },
     { id: 'runner', label: 'Say hi to the winter runner' },
   ]);
   passport.onStamp = (st, n, total) => {
     sound.pop();
-    ui.toast(n === total ? `<b>Passport complete!</b> You found everything in the market.` : `Stamp: <b>${st.label}</b> · ${n}/${total}`);
-    if (n === total) sound.chime();
+    guide.stamped(st.label);
+    if (n === total) {
+      ui.toast('<b>Passport complete!</b> You found everything in the market.', false, 6000);
+      sound.chime();
+    }
   };
+  const togglePassport = () => (compact ? showMenu(menu.classList.contains('hidden')) : guide.toggle());
+  const guide = new Guide(() => goNext(), togglePassport);
+
+  // ---- where to next: one suggestion at a time, and the walk there -------------------------------------
+  const walkways = new Walkways(colliders);
+  interface Stop {
+    id: string;
+    title: string;
+    /** On the marker over the place. */
+    name: string;
+    /** Where to stand, what to face, and where the marker floats. */
+    at: THREE.Vector3;
+    face: THREE.Vector3;
+    mark: THREE.Vector3;
+    /** How far from `at` is still fine to stand (big things can't be walked up to). */
+    reach?: number;
+    done?: () => void;
+  }
+  const flat = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
+  const closest = <T,>(list: T[], at: (x: T) => THREE.Vector3) => [...list].sort((a, b) => flat(at(a), player.pos) - flat(at(b), player.pos))[0];
+  const stallStop = (st: Stall, id: string, title: string, name: string): Stop => {
+    const p = st.group.position;
+    return { id, title, name, at: st.browseSpot.getWorldPosition(new THREE.Vector3()), face: p.clone(), mark: p.clone().setY(4) };
+  };
+  const roastery = stalls.find((st) => st.brand);
+  const nextStop = (): Stop | undefined => {
+    const open = passport.open.map((s) => s.id);
+    // Coffee in the basket: the till is next (after a look at the Roastery on the very first round).
+    if (store.cart?.itemCount)
+      return { id: 'till', title: 'Pay at the checkout', name: 'Pay here', at: checkoutFront, face: registerPos, mark: registerPos.clone().setY(registerPos.y + 2.3), done: () => void ui.showCheckout() };
+    if (roastery && open.includes('roastery')) return stallStop(roastery, 'roastery', 'Visit the commercetools Roastery', 'Roastery');
+    if (open.includes('basket') || open.includes('order')) {
+      const st = closest(stalls.filter((x) => x.slots.some((s) => s.hero.visible)), (x) => x.group.position);
+      return st && stallStop(st, `coffee-${st.title}`, 'Pick a coffee', st.brand ? 'Roastery' : st.title);
+    }
+    const stores = world.stores.filter((ws) => open.includes(`store-${ws.info.id}`));
+    if (stores.length) {
+      const ws = closest(stores, (x) => x.door);
+      const inward = new THREE.Vector3(-Math.sin(ws.yaw), 0, -Math.cos(ws.yaw));
+      return { id: ws.info.id, title: `Walk into ${ws.info.name}`, name: ws.info.name, at: ws.door.clone().addScaledVector(inward, 1.6), face: ws.door.clone().addScaledVector(inward, 6), mark: ws.door.clone().setY(3.2) };
+    }
+    if (open.includes('wish')) {
+      const all = world.stores.flatMap((ws) => ws.items.map((it) => ({ ws, it })));
+      const { ws, it } = closest(all, (x) => x.it.anchor);
+      return { id: 'wish', title: 'Save something to your wishlist', name: ws.info.name, at: it.anchor, reach: Math.max(2.5, it.reach), face: it.anchor, mark: it.anchor.clone().setY(it.anchor.y + 0.9) };
+    }
+    const runner = open.includes('runner') && crowd.shoppers.find((s) => s.kind === 'runner');
+    if (runner) return { id: 'runner', title: 'Say hi to the winter runner', name: 'Winter runner', at: runner.pos, face: runner.pos, mark: runner.pos.clone().setY(2.3) };
+    return undefined;
+  };
+
+  /** Walk there around stalls and people; tries another way twice when someone blocks the path. */
+  const walkTo = (at: THREE.Vector3, face?: THREE.Vector3, done?: () => void, reach?: number, tries = 2) => {
+    const route = walkways.route(player.pos, at, reach);
+    if (!route) return ui.toast("There's no way to walk there.");
+    player.follow(route, { face, done, blocked: () => (tries > 0 ? walkTo(at, face, done, reach, tries - 1) : ui.toast('Someone is in the way. Try again in a moment.')) });
+  };
+  /** What the walk under way is for (the next stop can change before you arrive). */
+  let heading: string | undefined;
+  const goNext = () => {
+    if (intro > 0 || ui.kind === 'checkout') return;
+    if (player.guided) return void (player.autoTarget = undefined);
+    const stop = nextStop();
+    if (!stop) return;
+    ui.close();
+    showMenu(false);
+    heading = stop.title;
+    walkTo((stop.id === 'runner' && crowd.runnerMeet(player.pos, RUN * 0.8)) || stop.at.clone(), stop.face.clone(), stop.done, stop.reach);
+  };
+
+  const help = $('#help');
+  const toggleHelp = () => {
+    const on = help.classList.toggle('open');
+    $('#helpBtn').setAttribute('aria-expanded', String(on));
+    $('#helpBtn span').textContent = on ? 'fewer' : 'all keys';
+  };
+  $('#helpBtn').addEventListener('click', () => {
+    $('#helpBtn').blur();
+    toggleHelp();
+  });
+  /** The basics step back once you have walked a bit and opened a card. */
+  let walked = 0;
+  let opened = false;
   store.addEventListener('cart', () => {
     if (store.cart?.itemCount) passport.stamp('basket');
   });
+  const mapLabel = (st: Stall) => (st.kind === 'checkout' ? 'Checkout' : st.brand ? 'Roastery' : st.title.length > 14 ? `${st.title.slice(0, 13)}…` : st.title);
   const minimap = new Minimap(
     stalls.map((st) => {
       const p = st.group.position;
-      return { x: p.x, z: p.z, w: st.width, d: st.depth, yaw: st.group.rotation.y, kind: st.kind === 'checkout' ? 'checkout' : st.brand ? 'roastery' : 'shop' };
+      return { x: p.x, z: p.z, w: st.width, d: st.depth, yaw: st.group.rotation.y, kind: st.kind === 'checkout' ? 'checkout' : st.brand ? 'roastery' : 'shop', get label() { return mapLabel(st); } }; // the title follows the market
     }),
     world.stores.map((ws) => ({ id: ws.info.id, name: ws.info.name, door: ws.door, yaw: ws.yaw, width: ws.built.width, depth: ws.built.depth }))
   );
+  minimap.onPick = (p) => {
+    if (ui.kind === 'checkout') return;
+    heading = 'Walking there';
+    walkTo(p);
+  };
   for (const ws of world.stores) if (passport.has(`store-${ws.info.id}`)) minimap.visited.add(ws.info.id);
 
   const updateStores = (dt: number) => {
@@ -620,6 +728,7 @@ async function boot() {
     const fade = nearest ? Math.min(1, Math.max(0, 1 - (Math.max(0, nearestD) - 5) / 4)) : 0;
     if (nearest)
       storeLights.forEach((l, i) => {
+        if (intro > 0.5) return;
         l.position.copy(nearest!.lights[i]);
         l.intensity = (nearest!.info.light ?? 11) * fade;
       });
@@ -630,6 +739,48 @@ async function boot() {
   const clock = new THREE.Clock();
   let elapsed = 0;
   let fps = 60;
+  /** 1 on the start screen (the camera faces you, the tree behind), easing to 0 once you walk in. */
+  let intro = autostart ? 0 : 1;
+  let entering = false;
+  let settle = 0;
+  const shift = new THREE.Vector2();
+  const introPos = new THREE.Vector3();
+  const introQuat = new THREE.Quaternion();
+  const introMatrix = new THREE.Matrix4();
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (intro) {
+    input.enabled = false;
+    player.yaw = 0.15;
+  }
+  /** Start screen: a slow drift in front of your character, lit by the two lights that later go to the stores. */
+  const introView = (dt: number) => {
+    if (entering) intro = Math.max(0, intro - dt / 1.6);
+    const k = smoothstep(0, 1, intro);
+    const sway = still ? 0 : Math.sin(elapsed * 0.25);
+    const eye = introPos.set(player.pos.x + 0.35 + sway * 0.3, 1.45, player.pos.z + 3.3);
+    introMatrix.lookAt(eye, new THREE.Vector3(player.pos.x, 1.12, player.pos.z), THREE.Object3D.DEFAULT_UP);
+    introQuat.setFromRotationMatrix(introMatrix);
+    camera.position.lerp(eye, k);
+    camera.quaternion.slerp(introQuat, k);
+    storeLights[0].position.set(player.pos.x + 1.6, 2.3, player.pos.z + 2.2);
+    storeLights[1].position.set(player.pos.x - 1.8, 2.2, player.pos.z - 1.4);
+    storeLights[0].intensity = 9 * k;
+    storeLights[1].intensity = 12 * k;
+  };
+  /** Slide the picture aside for a panel (or the start card) without turning the camera. */
+  const slide = (dt: number) => {
+    const { width: w, height: h } = viewSize();
+    if (intro > 0 && !entering) {
+      const c = $('#loading .loading-card').getBoundingClientRect();
+      const sheet = c.width > w * 0.7;
+      shift.set(sheet ? 0 : -(c.right / 2 / w) * 0.9, sheet ? ((h - c.top) / 2 / h) * 0.95 : 0);
+    } else {
+      shift.x = damp(shift.x, panelShift.x, 6, dt);
+      shift.y = damp(shift.y, panelShift.y, 6, dt);
+    }
+    if (Math.abs(shift.x) + Math.abs(shift.y) > 0.0005) camera.setViewOffset(w, h, shift.x * w, shift.y * h, w, h);
+    else if (camera.view?.enabled) camera.clearViewOffset();
+  };
 
   const frame = () => {
     const dt = Math.min(0.05, clock.getDelta());
@@ -637,12 +788,14 @@ async function boot() {
     fps = fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
 
     for (const code of input.pressed()) {
-      if (ui.isTyping()) continue;
+      if (ui.isTyping() || intro > 0) continue;
       if (code === 'KeyE' || code === 'Enter') interact();
       else if (code === 'Tab') ui.kind === 'basket' ? ui.close() : ui.showBasket();
       else if (code === 'Escape') ui.close();
       else if (code === 'KeyM') setMuted(!sound.muted);
-      else if (code === 'KeyP') compact ? showMenu(menu.classList.contains('hidden')) : passport.toggle();
+      else if (code === 'KeyP') togglePassport();
+      else if (code === 'KeyG') goNext();
+      else if (code === 'KeyH') toggleHelp();
       else if ((code === 'Digit1' || code === 'Digit2') && ui.kind === 'product') ui.selectVariant(code === 'Digit1' ? 0 : 1);
     }
 
@@ -652,8 +805,22 @@ async function boot() {
     crowd.update(dt, player.pos, colliders);
     rig.speed = player.speed;
     rig.looking = touch.looking;
+    // On a guided walk the camera stays behind you, then settles over your shoulder at the end.
+    settle = player.guided ? 1.4 : player.speed > 0.3 ? 0 : Math.max(0, settle - dt);
+    rig.follow = settle > 0 && intro === 0 ? player.yaw + (player.autoTarget ? 0 : 0.42) : undefined;
+    rig.shoulder = focus ? (compact ? 0.35 : 0.85) : 0;
+    slide(dt);
     rig.update(dt, input, player.pos, colliders);
+    camera.updateMatrixWorld();
+    crowd.clearView(camera.position, player.pos);
     updateStores(dt);
+    if (intro > 0) {
+      introView(dt);
+      camera.updateMatrixWorld();
+    }
+    if (walked < 6) walked += player.speed * dt;
+    else if (opened) help.classList.add('quiet');
+    opened ||= !!ui.kind;
     world.update(dt, camera);
     sound.update(dt);
 
@@ -706,20 +873,30 @@ async function boot() {
       } else if (focus?.kind === 'till') {
         const at = project(registerPos.clone().add(new THREE.Vector3(0, 0.6, 0)));
         const c = store.cart;
-        ui.setPrompt(at.behind ? null : at.x, at.y, c?.itemCount ? 'Pay at the till' : 'Checkout', c?.itemCount ? `${c.itemCount} items · ${formatMoney(c.total, store.market.locale)}` : 'Your basket is empty');
-      } else ui.setPrompt(null);
+        ui.setPrompt(at.behind ? null : at.x, at.y, c?.itemCount ? 'Pay at the checkout' : 'Checkout', c?.itemCount ? `${c.itemCount} item${c.itemCount === 1 ? '' : 's'} · ${formatMoney(c.total, store.market.locale)}` : 'Your basket is empty');
+      } else {
+        const runner = crowd.runnerNear(player.pos, 2.6);
+        const at = runner && project(runner.pos.clone().setY(2.05));
+        ui.setPrompt(at && !at.behind ? at.x : null, at?.y, 'The winter runner', 'Say hi');
+      }
     } else ui.setPrompt(null);
-    // "Pay here" marker over the checkout stall while the basket has something in it.
-    if (store.cart?.itemCount && ui.kind !== 'checkout' && ui.kind !== 'order' && focus?.kind !== 'till') {
-      const at = project(registerPos.clone().add(new THREE.Vector3(0, 2.3, 0)));
+    // The next stop: the line top left, a marker over the place (pinned to the side when off screen) and
+    // a ring on the map.
+    const stop = nextStop();
+    const away = stop ? flat(stop.mark, player.pos) : 0;
+    const walking = player.guided && intro === 0;
+    if (!walking) heading = undefined;
+    guide.set((walking && heading) || (stop?.title ?? 'You found everything'), walking ? 'walking' : !stop ? 'done' : away < 3.2 ? 'here' : 'go');
+    minimap.target = stop?.mark;
+    if (stop && !ui.kind && !focus && away > 2.5) {
+      const at = project(stop.mark);
       const { width: w, height: h } = viewSize();
+      const text = `${stop.name} · ${Math.round(away)} m`;
       const off = at.behind || at.x < 0 || at.x > w || at.y < 0;
       if (off) {
-        // Off screen: pin to the side the stall is on (relative to the camera), halfway down.
-        const toStall = registerPos.clone().sub(camera.position);
         const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-        ui.setMarker(toStall.dot(right) > 0 ? w - 70 : 70, h * 0.5, true);
-      } else ui.setMarker(at.x, Math.min(h - 80, Math.max(140, at.y)), false);
+        ui.setMarker(stop.mark.clone().sub(camera.position).dot(right) > 0 ? w : 0, h * 0.5, true, text);
+      } else ui.setMarker(at.x, Math.min(h - 80, Math.max(140, at.y)), false, text);
     } else ui.setMarker(null);
 
     // The focus ring under a store product.
@@ -815,7 +992,7 @@ async function boot() {
   const looksEl = $('#looks');
   const renderLooks = () => {
     looksEl.innerHTML = PLAYER_LOOKS.map(
-      (l, i) => `<button class="look${i === lookIndex ? ' on' : ''}" data-i="${i}" aria-pressed="${i === lookIndex}">${figureSvg(l.outfit, l.name)}<span>${l.name}</span></button>`
+      (l, i) => `<button class="look${i === lookIndex ? ' on' : ''}" data-i="${i}" aria-pressed="${i === lookIndex}"><span class="look-crop">${figureSvg(l.outfit, l.name)}</span><span>${l.name}</span></button>`
     ).join('');
     for (const b of looksEl.querySelectorAll<HTMLButtonElement>('button'))
       b.addEventListener('click', () => {
@@ -834,18 +1011,33 @@ async function boot() {
       });
   };
   renderLooks();
-  const enter = $<HTMLButtonElement>('#enter');
-  enter.disabled = false;
-  enter.textContent = 'Enter the commercetools market';
-  enter.focus();
-  enter.onclick = () => {
-    sound.start();
-    $('#loading').classList.add('gone');
-    setTimeout(() => $('#loading').remove(), 700);
-    input.lock();
-  };
-  if (new URLSearchParams(location.search).has('autostart')) enter.onclick = () => $('#loading').remove();
-  if (new URLSearchParams(location.search).has('autostart')) $('#loading').remove();
+  // The product photos are large and few: have them ready before the first card opens.
+  for (const src of [...new Set(catalog.products.map((p) => p.image))].slice(0, 12)) {
+    if (!src) continue;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.src = src;
+  }
+  document.body.classList.add('ready');
+  if (autostart) $('#loading').remove();
+  else {
+    const enter = $<HTMLButtonElement>('#enter');
+    enter.disabled = false;
+    enter.textContent = waiting ? `Back to the market · ${waiting} in your basket` : 'Enter the commercetools market';
+    enter.focus();
+    enter.onclick = () => {
+      if (entering) return;
+      entering = true;
+      sound.start();
+      if (still) intro = 0.001;
+      player.turnTo(new THREE.Vector3(0, 0, -1));
+      input.enabled = true;
+      document.body.classList.remove('intro');
+      $('#loading').classList.add('gone');
+      setTimeout(() => $('#loading').remove(), 900);
+      input.lock();
+    };
+  }
   requestAnimationFrame(frame);
 }
 

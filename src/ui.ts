@@ -9,6 +9,8 @@ import { formatMoney } from './util.ts';
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
+const ROAST_LEVEL: Record<string, number> = { light: 1, 'medium-light': 2, medium: 3, 'medium-dark': 4, dark: 5 };
+
 export type PanelKind = 'product' | 'demo' | 'basket' | 'checkout' | 'order';
 
 export interface UIHooks {
@@ -18,6 +20,10 @@ export interface UIHooks {
   onMarket(country: Country): void;
   onError(): void;
   onWayToCheckout(): void;
+  /** The order confirmation's button: on to the next stop. */
+  onNext(): void;
+  /** What the guide suggests next, for the confirmation. */
+  nextStop(): string | undefined;
   onWish?(p: DemoProduct): void;
   onWished?(): void;
 }
@@ -66,7 +72,6 @@ export class UI {
         this.form = { ...ADDRESS[store.market.country] };
       }
     });
-    setTimeout(() => $('#help').classList.add('faded'), 25000);
   }
 
   private money(m: Money | undefined) {
@@ -79,7 +84,8 @@ export class UI {
     if (s.catalog) {
       live.className = 'live on';
       const t = new Date(s.catalog.fetchedAt).toLocaleTimeString(s.market.locale, { hour: '2-digit', minute: '2-digit' });
-      $('#liveText').textContent = `Live from commercetools · ${s.catalog.project} · ${s.catalog.products.length} products · prices ${s.market.currency}/${s.market.country} at ${t}`;
+      $('#liveText').textContent = `Live from commercetools · ${t}`;
+      live.title = `${s.catalog.project} · ${s.catalog.products.length} products · prices ${s.market.currency}/${s.market.country} read at ${t}`;
     }
     for (const b of document.querySelectorAll<HTMLButtonElement>('#marketSwitch button')) b.classList.toggle('on', b.dataset.country === s.market.country);
     const count = s.cart?.itemCount ?? 0;
@@ -136,12 +142,22 @@ export class UI {
     this.promptEl.style.top = `${y}px`;
   }
 
-  setMarker(x: number | null, y = 0, edge = false) {
+  private markerText = '';
+  private markerHalf = 0;
+
+  setMarker(x: number | null, y = 0, edge = false, text = '') {
     if (x === null) {
       this.markerEl.classList.add('hidden');
       return;
     }
     this.markerEl.classList.remove('hidden');
+    if (text !== this.markerText) {
+      this.markerText = text;
+      this.markerEl.querySelector('span')!.textContent = text;
+      this.markerHalf = 0;
+    }
+    this.markerHalf ||= this.markerEl.offsetWidth && this.markerEl.offsetWidth / 2 + 22; // 0 while hidden; room for the arrow
+    x = Math.max(this.markerHalf, Math.min(window.innerWidth - this.markerHalf, x));
     this.markerEl.classList.toggle('edge', edge && x > window.innerWidth / 2);
     this.markerEl.classList.toggle('edge-left', edge && x <= window.innerWidth / 2);
     this.markerEl.style.left = `${x}px`;
@@ -180,6 +196,7 @@ export class UI {
   }
 
   private productLabel = '';
+  private detailsOpen = false;
 
   showProduct(product: CatalogProduct, label: string) {
     if (this.productOpen?.id !== product.id) {
@@ -197,16 +214,16 @@ export class UI {
     const v = p.variants.find((x) => x.sku === this.selectedSku) ?? p.variants[0];
     const unit = v.discounted ?? v.price;
     const total = unit ? { ...unit, centAmount: unit.centAmount * this.qty } : undefined;
-    const chips = [
-      p.roast && `${esc(p.roast)} roast`,
-      p.grind && esc(p.grind),
-      p.organic && `<span class="chip good">${m.locale === 'de-DE' ? 'Bio' : 'Organic'}</span>`,
-      p.kosher && 'Kosher',
-    ]
+    const chips = [p.grind && esc(p.grind), p.organic && `<span class="chip good">${m.locale === 'de-DE' ? 'Bio' : 'Organic'}</span>`, p.kosher && 'Kosher']
       .filter(Boolean)
       .map((c) => (String(c).startsWith('<span') ? c : `<span class="chip">${c}</span>`))
       .join('');
-    // On small screens the quantity sits next to the button, so it never scrolls out of sight.
+    // Roast as on the Roastery's bags: five dots.
+    const level = ROAST_LEVEL[(p.roast ?? '').toLowerCase()];
+    const roast = p.roast
+      ? `<div class="roast">${level ? `<span class="beans" aria-hidden="true">${[1, 2, 3, 4, 5].map((i) => `<i${i <= level ? ' class="on"' : ''}></i>`).join('')}</span>` : ''}${esc(p.roast)} roast</div>`
+      : '';
+    // The quantity sits next to the button, so it never scrolls out of sight.
     const compact = document.body.classList.contains('compact');
     const qty = `<div class="qty"><button data-q="-1" aria-label="Less">−</button><span>${this.qty}</span><button data-q="1" aria-label="More">+</button></div>`;
     this.open(
@@ -216,26 +233,25 @@ export class UI {
          ${p.image ? `<img class="product-img" src="${esc(p.image)}" alt="" referrerpolicy="no-referrer">` : ''}
          <h2>${esc(p.name)}</h2>
          ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
-         <div class="chips">${chips}</div>
-         <h3>Pack size</h3>
-         <div class="variants">
+         <div class="facts">${roast}<div class="chips">${chips}</div></div>
+         <div class="variants" role="radiogroup" aria-label="Pack size">
            ${p.variants
              .map(
-               (x) => `<label class="variant${x.sku === v.sku ? ' on' : ''}">
-                 <span><input type="radio" name="v" value="${esc(x.sku)}" ${x.sku === v.sku ? 'checked' : ''}><span class="size">${esc(x.size)}</span></span>
+               (x, i) => `<label class="variant${x.sku === v.sku ? ' on' : ''}">
+                 <input type="radio" name="v" value="${esc(x.sku)}" ${x.sku === v.sku ? 'checked' : ''}>
+                 <span class="size">${esc(x.size)}${p.variants.length > 1 && i < 2 ? `<kbd class="keys">${i + 1}</kbd>` : ''}</span>
                  <span class="price">${x.discounted ? `<s>${this.money(x.price)}</s>${this.money(x.discounted)}` : this.money(x.price)}</span>
                </label>`
              )
              .join('')}
          </div>
-         ${compact ? '' : `<h3>Quantity</h3>${qty}`}
-         <p class="source">Price from commercetools price selection for ${m.currency} · ${m.country} · SKU <code>${esc(v.sku)}</code>. Cart discounts apply in the basket.</p>
+         <details class="source"${this.detailsOpen ? ' open' : ''}><summary>From commercetools</summary>Price selected for ${m.currency} · ${m.country}, SKU <code>${esc(v.sku)}</code>. Cart discounts apply in the basket.</details>
        </div>
        <div class="panel-foot">
-         <div class="buy">${compact ? qty : ''}<button class="primary" id="addBtn" ${this.busy || !unit ? 'disabled' : ''}>${this.busy ? 'Adding…' : `Add to basket · ${this.money(total)}`}</button></div>
-         <div class="source keys" style="text-align:center">${p.variants.length > 1 ? '<kbd>1</kbd><kbd>2</kbd> size · ' : ''}<kbd>E</kbd> add · <kbd>Esc</kbd> frees the mouse, again to close</div>
+         <div class="buy">${qty}<button class="primary" id="addBtn" ${this.busy || !unit ? 'disabled' : ''}>${compact ? '' : '<kbd class="keys">E</kbd>'}${this.busy ? 'Adding…' : `Add to basket · ${this.money(total)}`}</button></div>
        </div>`
     );
+    this.panel.querySelector('details')!.addEventListener('toggle', (e) => (this.detailsOpen = (e.target as HTMLDetailsElement).open));
     for (const r of this.panel.querySelectorAll<HTMLInputElement>('input[name=v]'))
       r.addEventListener('change', () => {
         this.selectedSku = r.value;
@@ -268,7 +284,7 @@ export class UI {
     try {
       const cart = await this.store.add(sku, qty);
       const v = p.variants.find((x) => x.sku === sku)!;
-      this.toast(`Added <b>${qty} × ${esc(p.name)}</b> ${esc(v.size)} · basket ${this.money(cart.total)} <span class="muted">(commercetools cart)</span>`);
+      this.toast(`Added <b>${qty} × ${esc(p.name)}</b> ${esc(v.size)} <span class="muted">· basket ${this.money(cart.total)}</span>`);
       this.hooks.onAdded(p, sku, qty);
       this.bumpBasket();
       added = true;
@@ -349,12 +365,11 @@ export class UI {
          <img class="product-img" src="${esc(p.image)}" alt="" style="object-fit: contain">
          <h2>${esc(p.name)}</h2>
          <p class="desc">${esc(p.description)}</p>
-         <div class="row" style="font-size: 22px; font-weight: 800; font-family: Archivo, sans-serif"><span>${this.demoPrice(p)}</span><span class="chip">${esc(storeName)}</span></div>
+         <div class="big-price">${this.demoPrice(p)}</div>
          <p class="demo-note">Demo product, defined in the game: it is not in commercetools yet, so it can't be ordered. Save it to your wishlist for now.</p>
        </div>
        <div class="panel-foot">
-         <button class="primary" id="wishBtn">${saved ? 'Saved to wishlist ✓' : 'Save to wishlist'}</button>
-         <div class="source keys" style="text-align:center"><kbd>E</kbd> save · <kbd>Esc</kbd> frees the mouse, again to close</div>
+         <button class="primary" id="wishBtn"><kbd class="keys">E</kbd>${saved ? 'Saved to wishlist ✓' : 'Save to wishlist'}</button>
        </div>`
     );
     $('#wishBtn').addEventListener('click', () => this.toggleWish());
@@ -394,7 +409,7 @@ export class UI {
       'basket',
       `<div class="panel-head"><span class="eyebrow">Basket · ${esc(this.store.market.label)}</span>${CLOSE}</div>
        <div class="panel-body">${body}</div>
-       ${cart && cart.lines.length ? `<div class="panel-foot stack"><button class="primary" id="wayBtn">Walk me to the checkout stall</button><div class="source" style="text-align:center">Pay at the striped <b>Checkout</b> stall: walk up to the till and <span class="keys">press <kbd>E</kbd></span><span class="taps">tap <b>Pay</b></span>.</div></div>` : ''}`
+       ${cart && cart.lines.length ? `<div class="panel-foot stack"><button class="primary" id="wayBtn">Walk me to the checkout · ${this.money(cart.total)}</button></div>` : ''}`
     );
     this.bindQty();
     this.panel.querySelector('#wayBtn')?.addEventListener('click', () => {
@@ -446,20 +461,20 @@ export class UI {
        <div class="panel-body">
          <h2>Pay at the checkout</h2>
          <div id="co-lines"></div>
-         <h3>Discount code</h3>
-         <div class="code-row field"><input id="codeInput" placeholder="Enter code" maxlength="100"><button id="codeBtn">Apply</button></div>
-         <div id="co-codes"></div>
          <h3>Delivery</h3>
          <div class="stack" id="co-ship"></div>
          <h3>Deliver to</h3>
-         <div class="stack">
+         <div class="address" id="co-address"><div id="co-address-text"></div><button type="button" class="ghost" id="addressBtn">Change</button></div>
+         <div class="stack hidden" id="co-form">
            <div class="grid2">${field('firstName', 'First name')}${field('lastName', 'Last name')}</div>
            <div class="grid3">${field('streetName', 'Street')}${field('streetNumber', 'No.')}</div>
            <div class="${m.country === 'US' ? 'grid3' : 'grid2'}">${field('city', 'City')}${m.country === 'US' ? field('state', 'State') : field('postalCode', 'Postal code')}</div>
            ${m.country === 'US' ? field('postalCode', 'ZIP code') : ''}
            ${field('email', 'Email', 'email')}
          </div>
-         <h3>Total</h3>
+         <h3>Discount code</h3>
+         <div class="code-row field"><input id="codeInput" placeholder="Enter code" aria-label="Discount code" maxlength="100"><button id="codeBtn">Apply</button></div>
+         <div id="co-codes"></div>
          <div id="co-totals"></div>
        </div>
        <div class="panel-foot">
@@ -467,6 +482,13 @@ export class UI {
          <p class="fine" style="text-align:center;margin-top:10px">Demo store: creates a real order in commercetools (<code>MKT-…</code>). No payment is taken.</p>
        </div>`
     );
+    // The demo address is filled in already: show it as one line, with the fields a click away.
+    $('#co-address-text').innerHTML = `<b>${esc(f.firstName)} ${esc(f.lastName)}</b><br>${m.country === 'US' ? `${esc(f.streetNumber)} ${esc(f.streetName)}, ${esc(f.city)}, ${esc(f.state)} ${esc(f.postalCode)}` : `${esc(f.streetName)} ${esc(f.streetNumber)}, ${esc(f.postalCode)} ${esc(f.city)}`}<br><span class="muted">${esc(f.email)}</span>`;
+    $('#addressBtn').addEventListener('click', () => {
+      $('#co-address').classList.add('hidden');
+      $('#co-form').classList.remove('hidden');
+      $('#co-form input').focus();
+    });
     for (const i of this.panel.querySelectorAll<HTMLInputElement>('input[data-k]'))
       i.addEventListener('input', () => {
         (this.form as unknown as Record<string, string>)[i.dataset.k!] = i.value;
@@ -550,26 +572,35 @@ export class UI {
       const order = await this.store.checkout({ email: this.form.email, shippingMethodId: methodId, address: this.addressFromForm() });
       this.busy = false;
       this.hooks.onOrdered();
+      const next = this.hooks.nextStop();
+      const lines = cart.lines.map((l) => `<div class="row"><span>${l.quantity} × ${esc(l.name)} <span class="muted">${esc(l.size)}</span></span><span>${this.money(l.total)}</span></div>`).join('') + cart.totalDiscounts.map((d) => `<div class="row good"><span>${esc(d.name)}</span><span>− ${this.money(d.amount)}</span></div>`).join('');
       this.open(
         'order',
         `<div class="panel-head"><span class="eyebrow">Order placed</span>${CLOSE}</div>
          <div class="panel-body">
-           <div class="success-mark">✓</div>
            <h2>Thank you!</h2>
            <p class="desc">Your order was created in commercetools.</p>
-           <div class="order-no">${esc(order.orderNumber)}</div>
-           <h3>Summary</h3>
-           <div class="totals">
-             <div class="row"><span>Items</span><span>${order.itemCount}</span></div>
-             ${order.shipping ? `<div class="row"><span>${esc(order.shipping.name)}</span><span>${order.shipping.price.centAmount ? this.money(order.shipping.price) : 'Free'}</span></div>` : ''}
-             ${order.taxed ? `<div class="row muted"><span>${m(this.store.market.country)}</span><span>${this.money(order.taxed.tax)}</span></div>` : ''}
-             <div class="row grand"><span>Total</span><span>${this.money(order.total)}</span></div>
+           <div class="receipt">
+             <div class="order-no">${esc(order.orderNumber)}</div>
+             ${lines}
+             <div class="totals">
+               ${order.shipping ? `<div class="row"><span>${esc(order.shipping.name)}</span><span>${order.shipping.price.centAmount ? this.money(order.shipping.price) : 'Free'}</span></div>` : ''}
+               ${order.taxed ? `<div class="row muted"><span>${m(this.store.market.country)}</span><span>${this.money(order.taxed.tax)}</span></div>` : ''}
+               <div class="row grand"><span>Total</span><span>${this.money(order.total)}</span></div>
+             </div>
            </div>
            <p class="source">Order id <code>${esc(order.id)}</code> · ${esc(new Date(order.createdAt).toLocaleString(this.store.market.locale))} · confirmation to ${esc(order.email ?? '')} (not sent: demo).</p>
          </div>
-         <div class="panel-foot"><button class="primary" id="againBtn">Keep shopping</button></div>`
+         <div class="panel-foot stack">
+           ${next ? `<button class="primary" id="nextBtn">Next stop: ${esc(next)}</button>` : ''}
+           <button class="${next ? 'ghost wide' : 'primary'}" id="againBtn">Keep shopping</button>
+         </div>`
       );
       $('#againBtn').addEventListener('click', () => this.close());
+      this.panel.querySelector('#nextBtn')?.addEventListener('click', () => {
+        this.close();
+        this.hooks.onNext();
+      });
     } catch (e) {
       this.busy = false;
       this.checkoutError = this.error(e);

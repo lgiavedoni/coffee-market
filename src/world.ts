@@ -135,7 +135,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
   scene.background = new THREE.Color(0x05070d);
   scene.fog = new THREE.FogExp2(new THREE.Color(0.035, 0.04, 0.062), 0.012);
   scene.environment = environment(renderer);
-  scene.environmentIntensity = 0.55;
+  scene.environmentIntensity = 0.85;
 
   const sky = new THREE.Mesh(new THREE.SphereGeometry(400, 48, 24), skyMaterial());
   sky.frustumCulled = false;
@@ -143,8 +143,8 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
   scene.add(sky);
 
   // Blue-hour ambient and moonlight (the only shadow-casting light covering the whole plaza).
-  scene.add(new THREE.HemisphereLight(new THREE.Color(0.32, 0.4, 0.62), new THREE.Color(0.16, 0.11, 0.08), 0.55));
-  const moon = new THREE.DirectionalLight(new THREE.Color(0.62, 0.72, 1.0), 0.5);
+  scene.add(new THREE.HemisphereLight(new THREE.Color(0.32, 0.4, 0.62), new THREE.Color(0.2, 0.14, 0.11), 1.25));
+  const moon = new THREE.DirectionalLight(new THREE.Color(0.62, 0.72, 1.0), 0.85);
   moon.position.copy(MOON_DIR).multiplyScalar(40);
   moon.castShadow = true;
   moon.shadow.mapSize.set(2048, 2048);
@@ -470,7 +470,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
       lamps.push(g);
       return;
     }
-    const light = new THREE.SpotLight(0xffae62, 70, 22, 1.25, 0.85, 2);
+    const light = new THREE.SpotLight(0xffae62, 95, 24, 1.25, 0.85, 2);
     light.position.set(0, 4.05, 0);
     light.target.position.set(0, 0, 0);
     {
