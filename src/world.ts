@@ -433,7 +433,7 @@ export function buildWorld(renderer: THREE.WebGLRenderer, colliders: Colliders):
   actx.font = `700 96px 'Iowan Old Style', Georgia, serif`;
   actx.textAlign = 'center';
   actx.textBaseline = 'middle';
-  actx.fillText('COFFEE MARKET', 512, 100);
+  actx.fillText('WINTER MARKET', 512, 100);
   const archTex = texture(ac);
   const archSign = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.79, 0.08), [iron, iron, iron, iron, new THREE.MeshStandardMaterial({ map: archTex, emissive: 0xffffff, emissiveMap: archTex, emissiveIntensity: 0.6, roughness: 0.6 }), new THREE.MeshStandardMaterial({ map: archTex, emissive: 0xffffff, emissiveMap: archTex, emissiveIntensity: 0.6, roughness: 0.6 })]);
   archSign.position.set(0, 4.2, 0);
