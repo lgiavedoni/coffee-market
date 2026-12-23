@@ -1,6 +1,6 @@
 // Delete what the coffee market created in commercetools: orders numbered MKT-… and carts whose
-// anonymousId starts with "market-". Market orders would otherwise count in Promo Prediction's order
-// history (the forecast reads every order).
+// anonymousId starts with "market-". Market orders would otherwise count in the project's
+// order history.
 //
 //   npm run cleanup            add -- --dry-run to only count
 import { ct } from './ct.ts';

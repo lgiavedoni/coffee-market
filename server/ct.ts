@@ -1,7 +1,7 @@
 // commercetools HTTP client for the market server (client-credentials token, zero dependencies).
 // Settings come from the environment: CTP_PROJECT_KEY, CTP_CLIENT_ID, CTP_CLIENT_SECRET, CTP_AUTH_URL,
-// CTP_API_URL and optionally CTP_SCOPES. Locally they can sit in .env (this folder, or its parent when
-// the market lives inside the promo-prediction repo); on Vercel they are project environment variables.
+// CTP_API_URL and optionally CTP_SCOPES. Locally they can sit in .env (this folder or its parent);
+// on Vercel they are project environment variables.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
